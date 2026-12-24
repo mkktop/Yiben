@@ -1,4 +1,4 @@
-import { cloudCacheDir, cloudListAll } from './client'
+import { cloudCacheDir, cloudSession } from './client'
 import { scanCloudLibrary as scanCloudTree } from '../cloud/scanner'
 
 export type { CloudScanProgress } from '../cloud/scanner'
@@ -11,14 +11,17 @@ export async function scanCloudLibrary(
   libraryId: number,
   cloudFolderId: string,
   familyId: string | undefined,
-  onProgress?: (p: import('../cloud/scanner').CloudScanProgress) => void
+  onProgress?: (p: import('../cloud/scanner').CloudScanProgress) => void,
+  options: import('../rescan').ScanRequest = {},
+  sourceId = ''
 ): Promise<{ series: number; chapters: number; missing?: number }> {
   return scanCloudTree(
     {
       libraryId,
+      options,
       cloudFolderId,
       familyId,
-      listAll: (id) => cloudListAll(id, familyId),
+      listAll: (id) => cloudSession(sourceId).cloudListAll(id, familyId),
       cacheDir: cloudCacheDir,
       scheme: 'cloud189'
     },

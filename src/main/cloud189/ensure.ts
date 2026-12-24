@@ -4,7 +4,7 @@ import { getChapter, getChapterPageFile, getChapterSource, updateChapterPageCoun
 import { getDriver } from '../archives'
 import { withDriver } from '../archives'
 import { RangeUnsupportedError } from '../archives/remoteZip'
-import { cloudCacheDir, cloudDownloadUrl, waitCloudReady } from './client'
+import { cloudCacheDir, cloudSession } from './client'
 import { ensureCached } from './cache'
 import { dropRemoteZip, getRemoteZip } from './remoteZipManager'
 import { ensure115ChapterPage, ensure115LocalPath, read115EnsuredPage } from '../cloud115/reader'
@@ -42,6 +42,7 @@ export async function ensureChapterPage(
 
   const ch = getChapter(chapterId)
   if (!ch) throw new Error(`章节不存在：${chapterId}`)
+  const { cloudDownloadUrl, waitCloudReady, noteCloudError } = cloudSession(src?.sourceId ?? '')
   const familyId = src?.familyId ?? undefined
 
   if (ch.kind === 'cfolder') {
@@ -55,7 +56,17 @@ export async function ensureChapterPage(
     )
     // 本地完整缓存无需恢复云端会话，断网启动也可以读。
     if (!(await isCompleteFile(dest, page.size))) await waitCloudReady()
-    await ensureCached(page.file_id, familyId, dest, page.size, undefined, signal)
+    await ensureCached(
+      page.file_id,
+      familyId,
+      dest,
+      page.size,
+      undefined,
+      signal,
+      (id) => cloudDownloadUrl(id, familyId),
+      undefined,
+      noteCloudError
+    )
     return { chapterId, path: dest, kind: 'file', pageCount: ch.page_count }
   }
 
@@ -90,7 +101,17 @@ export async function ensureChapterPage(
           }
         }
       }
-      await ensureCached(ch.cloud_file_id, familyId, ch.path, ch.size, undefined, signal)
+      await ensureCached(
+        ch.cloud_file_id,
+        familyId,
+        ch.path,
+        ch.size,
+        undefined,
+        signal,
+        (id) => cloudDownloadUrl(id, familyId),
+        undefined,
+        noteCloudError
+      )
     }
     let pageCount = ch.page_count
     // PDF 由渲染进程 pdfjs 渲染并统计页数，主进程驱动层不支持，跳过回填
@@ -122,10 +143,21 @@ export async function ensureLocalChapterPath(
   if (!ch) throw new Error(`章节不存在：${chapterId}`)
   if (await isCompleteFile(ch.path, ch.size)) return ch.path
   if (src?.libraryKind !== 'cloud189') return ch.path
+  const { cloudDownloadUrl, waitCloudReady, noteCloudError } = cloudSession(src.sourceId ?? '')
   const familyId = src.familyId ?? undefined
   if (ch.cloud_file_id) {
     await waitCloudReady()
-    await ensureCached(ch.cloud_file_id, familyId, ch.path, ch.size, undefined, signal)
+    await ensureCached(
+      ch.cloud_file_id,
+      familyId,
+      ch.path,
+      ch.size,
+      undefined,
+      signal,
+      (id) => cloudDownloadUrl(id, familyId),
+      undefined,
+      noteCloudError
+    )
     return ch.path
   }
   const result = await ensureChapterPage(chapterId, 0, signal)
@@ -144,7 +176,7 @@ export async function readEnsuredPage(result: EnsureResult, pageIndex: number): 
     const fileId = ch.cloud_file_id
     const zip = await getRemoteZip(
       result.chapterId,
-      () => cloudDownloadUrl(fileId, src?.familyId ?? undefined),
+      () => cloudSession(src?.sourceId ?? '').cloudDownloadUrl(fileId, src?.familyId ?? undefined),
       ch.size
     )
     return zip.readPage(pageIndex)

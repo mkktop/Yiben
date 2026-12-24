@@ -14,7 +14,8 @@ const SLOT = 'scan-notice'
  * 失败时主进程会补发 done，所以浮标不会再永久卡住；原因推入全局 Toast（与其他来源堆叠展示）。
  */
 export function ScanIndicator() {
-  const { active, current, total, title, notice, setProgress, setNotice } = useScanStore()
+  const { active, cancellable, current, total, title, notice, setProgress, setNotice } =
+    useScanStore()
   const bump = useDataStore((s) => s.bump)
   const push = useToastStore((s) => s.push)
   const close = useToastStore((s) => s.close)
@@ -61,8 +62,16 @@ export function ScanIndicator() {
       <div className="mb-2 flex items-center justify-between text-xs">
         <span className="font-medium">正在扫描书库</span>
         <span className="text-muted-foreground">
-          {current}/{total}
+          {total > 0 ? `${Math.min(current + 1, total)}/${total}` : '读取中…'}
         </span>
+        {cancellable && (
+          <button
+            className="text-primary hover:underline"
+            onClick={() => void window.yudu.libraries.cancelScan()}
+          >
+            取消
+          </button>
+        )}
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-muted">
         <div

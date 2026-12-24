@@ -69,3 +69,15 @@ describe('天翼扫码登录二维码取图', () => {
     await expect(cloudQrStart()).rejects.toThrow('HTTP 502')
   })
 })
+
+it('天翼多账号会话相互隔离，失效一个不会断开另一个', async () => {
+  const { cloudSession } = await import('./client')
+  const first = cloudSession('0d1c9919-a33b-4acf-81a8-4fce7d31a57f')
+  const second = cloudSession('7d93c449-53ff-45d8-bc87-b8b91d880440')
+  await first.cloudLogin('甲', 'test')
+  await second.cloudLogin('乙', 'test')
+  first.noteCloudError(new Error('InvalidAccessToken'))
+  expect(first.cloudStatus().loggedIn).toBe(false)
+  expect(second.cloudStatus()).toEqual({ username: '乙', loggedIn: true })
+  expect(() => cloudSession('../test')).toThrow()
+})

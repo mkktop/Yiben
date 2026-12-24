@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CloudEntry } from '../cloud115/parsing'
 
 vi.mock('../db', () => ({
+  openDb: () => ({ transaction: (fn: unknown) => fn }),
+  loadSnapshot: vi.fn(),
+  saveSnapshot: vi.fn(),
   getLibrary: vi.fn(() => ({ name: '测试库' })),
   upsertSeries: vi.fn(() => 1),
   upsertChapter: vi.fn(() => 1),

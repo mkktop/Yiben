@@ -8,9 +8,15 @@ import { useDataStore } from '@/stores/data'
 import { cn, errorMessage } from '@/lib/utils'
 import { createDirectoryNavigation } from '@/lib/orderedInteraction'
 import { createQrLogin, type QrApi, type QrState } from '@/lib/qrLogin'
-import type { CloudBrowseResult, CloudStatus, Series } from '@shared/types'
+import type { ScanLayout, CloudAccount, CloudBrowseResult, CloudStatus } from '@shared/types'
 import { WebDavSection } from '@/components/WebDavSection'
-import { BrowseSection, KindBadge, MountListSection, type MountRow } from '@/components/library/CloudShared'
+import {
+  BrowseSection,
+  RemoveSource,
+  KindBadge,
+  MountListSection,
+  type MountRow
+} from '@/components/library/CloudShared'
 
 interface Family {
   id: string
@@ -38,16 +44,19 @@ const PROVIDERS = [
  * 2. 单网盘 —— 目录浏览、管理已挂载目录、添加新挂载
  */
 export function CloudPage() {
-  const [status, setStatus] = useState<CloudStatus | null>(null)
+  const [accountId, setAccountId] = useState('')
   const [status115, setStatus115] = useState<CloudStatus | null>(null)
-  /** null = 网盘列表；provider id = 已进入该网盘 */
   const [entered, setEntered] = useState<string | null>(null)
-
+  const [manage, setManage] = useState(false)
+  const { data: accounts, reload, error } = useAsync(() => window.yudu.cloud.accounts(), [])
+  const status =
+    accounts?.find((a) => a.id === accountId) ??
+    (accounts ? { id: accountId, loggedIn: false, username: '' } : null)
   useEffect(() => {
-    void window.yudu.cloud.status().then(setStatus)
     void window.yudu.cloud115.status().then(setStatus115)
-  }, [])
-
+    return window.yudu.events.onCloudSession(reload)
+  }, [reload])
+  if (error) return <p className="p-8 text-destructive">{error}</p>
   if (!status || !status115) {
     return (
       <div className="mx-auto max-w-[1400px] space-y-6 p-8">
@@ -60,23 +69,58 @@ export function CloudPage() {
   }
 
   if (entered === 'cloud189') {
-    return <Cloud189Drive status={status} onStatus={setStatus} onExit={() => setEntered(null)} />
+    return (
+      <Cloud189Drive
+        manage={manage}
+        status={status}
+        onStatus={reload}
+        onExit={() => setEntered(null)}
+      />
+    )
   }
   if (entered === '115') {
     return (
-      <Cloud115Drive status={status115} onStatus={setStatus115} onExit={() => setEntered(null)} />
+      <Cloud115Drive
+        manage={manage}
+        status={status115}
+        onStatus={setStatus115}
+        onExit={() => setEntered(null)}
+      />
     )
   }
 
   return (
     <div>
+      <div className="mx-auto max-w-[1400px] px-8 pt-8">
+        <CloudHeader />
+        <div className="flex flex-wrap items-center gap-2">
+          {accounts?.map((account) => (
+            <SourceChip
+              key={account.id}
+              active={accountId === account.id}
+              label={account.username || (account.id ? '天翼账号 · 待登录' : '天翼云盘')}
+              onClick={() => setAccountId(account.id)}
+            />
+          ))}
+          <Button size="sm" variant="outline" onClick={() => setAccountId(crypto.randomUUID())}>
+            ＋ 添加天翼账号
+          </Button>
+        </div>
+      </div>
       <DriveList
+        key={accountId}
         status={status}
         status115={status115}
-        onStatus={setStatus}
+        onStatus={reload}
         onStatus115={setStatus115}
-        onEnterCloud189={() => setEntered('cloud189')}
-        onEnter115={() => setEntered('115')}
+        onEnterCloud189={(value) => {
+          setManage(value)
+          setEntered('cloud189')
+        }}
+        onEnter115={(value) => {
+          setManage(value)
+          setEntered('115')
+        }}
       />
       <div id="webdav-section" className="mx-auto max-w-[1400px] px-8 pb-8">
         <WebDavSection />
@@ -115,13 +159,15 @@ function useCloudQr(
   const [state, setState] = useState<QrState>('waiting')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
-  const login = useRef(createQrLogin(api, {
-    image: setImage,
-    state: setState,
-    error: setError,
-    loading: setLoading,
-    done: onDone
-  }))
+  const login = useRef(
+    createQrLogin(api, {
+      image: setImage,
+      state: setState,
+      error: setError,
+      loading: setLoading,
+      done: onDone
+    })
+  )
 
   const refresh = useCallback((): void => {
     void login.current.refresh()
@@ -199,7 +245,13 @@ function QrLoginPanel({
           <p className="text-sm font-medium text-foreground">{hint}</p>
           <p className="mt-1.5">{guide}</p>
           {error && (
-            <Button size="sm" variant="outline" className="mt-2" disabled={loading} onClick={onRefresh}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-2"
+              disabled={loading}
+              onClick={onRefresh}
+            >
               <RefreshCw />
               重新获取二维码
             </Button>
@@ -212,7 +264,11 @@ function QrLoginPanel({
           </button>
         </div>
       </div>
-      {error && <p role="status" className="mt-2 text-xs text-destructive">{error}</p>}
+      {error && (
+        <p role="status" className="mt-2 text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   )
 }
@@ -227,12 +283,12 @@ function DriveList({
   onEnterCloud189,
   onEnter115
 }: {
-  status: CloudStatus
+  status: CloudAccount
   status115: CloudStatus
   onStatus: (s: CloudStatus) => void
   onStatus115: (s: CloudStatus) => void
-  onEnterCloud189: () => void
-  onEnter115: () => void
+  onEnterCloud189: (manage: boolean) => void
+  onEnter115: (manage: boolean) => void
 }) {
   const [showLogin, setShowLogin] = useState(false)
   const [username, setUsername] = useState('')
@@ -243,10 +299,17 @@ function DriveList({
   const [qr189Open, setQr189Open] = useState(false)
   const [qr115Open, setQr115Open] = useState(false)
 
-  const qr189 = useCloudQr(window.yudu.cloud.qr, qr189Open, async () => {
-    onStatus(await window.yudu.cloud.status())
-    setQr189Open(false)
-  })
+  const qr189 = useCloudQr(
+    {
+      start: () => window.yudu.cloud.qr.start(status.id),
+      poll: () => window.yudu.cloud.qr.poll(status.id)
+    },
+    qr189Open,
+    async () => {
+      onStatus(await window.yudu.cloud.status(status.id))
+      setQr189Open(false)
+    }
+  )
   const qr115 = useCloudQr(window.yudu.cloud115.qr, qr115Open, async () => {
     onStatus115(await window.yudu.cloud115.status())
     setQr115Open(false)
@@ -254,22 +317,26 @@ function DriveList({
 
   // 卡片上只取容量数字（轻接口），目录列表等点进网盘才加载
   const { data: capacity } = useAsync(
-    () => (status.loggedIn ? window.yudu.cloud.capacity(undefined) : Promise.resolve(null)),
+    () =>
+      status.loggedIn ? window.yudu.cloud.capacity(undefined, status.id) : Promise.resolve(null),
     [status.loggedIn]
   )
   const { data: capacity115 } = useAsync(
     () => (status115.loggedIn ? window.yudu.cloud115.capacity() : Promise.resolve(null)),
     [status115.loggedIn]
   )
-  const { data: mounts } = useAsync<MountRow[]>(() => window.yudu.libraries.list(), [])
-  const cloud189Mounts = (mounts ?? []).filter((m) => m.kind === 'cloud189')
+  const version = useDataStore((s) => s.version)
+  const { data: mounts } = useAsync<MountRow[]>(() => window.yudu.libraries.list(), [version])
+  const cloud189Mounts = (mounts ?? []).filter(
+    (m) => m.kind === 'cloud189' && (m.source_id ?? '') === status.id
+  )
   const mounts115 = (mounts ?? []).filter((m) => m.kind === '115')
 
   const login = async (): Promise<void> => {
     setBusy(true)
     setError('')
     try {
-      onStatus(await window.yudu.cloud.login(username, password))
+      onStatus(await window.yudu.cloud.login(username, password, status.id))
       setPassword('')
       setShowLogin(false)
     } catch (e) {
@@ -281,8 +348,6 @@ function DriveList({
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-6 p-8">
-      <CloudHeader />
-
       {/* 已连接 / 待连接的网盘 */}
       <Card>
         <CardHeader
@@ -293,12 +358,19 @@ function DriveList({
             </span>
           }
           action={
-            status.loggedIn ? (
-              <Button size="sm" onClick={onEnterCloud189}>
-                进入
-                <ChevronRight />
-              </Button>
-            ) : undefined
+            <div className="flex flex-wrap gap-1">
+              {(status.loggedIn || cloud189Mounts.length > 0) && (
+                <Button size="sm" variant="outline" onClick={() => onEnterCloud189(true)}>
+                  管理已导入资源
+                </Button>
+              )}
+              {status.loggedIn && (
+                <Button size="sm" onClick={() => onEnterCloud189(false)}>
+                  导入新资源
+                  <ChevronRight />
+                </Button>
+              )}
+            </div>
           }
         />
         <CardBody>
@@ -389,12 +461,19 @@ function DriveList({
             </span>
           }
           action={
-            status115.loggedIn ? (
-              <Button size="sm" onClick={onEnter115}>
-                进入
-                <ChevronRight />
-              </Button>
-            ) : undefined
+            <div className="flex flex-wrap gap-1">
+              {(status115.loggedIn || mounts115.length > 0) && (
+                <Button size="sm" variant="outline" onClick={() => onEnter115(true)}>
+                  管理已导入资源
+                </Button>
+              )}
+              {status115.loggedIn && (
+                <Button size="sm" onClick={() => onEnter115(false)}>
+                  导入新资源
+                  <ChevronRight />
+                </Button>
+              )}
+            </div>
           }
         />
         <CardBody>
@@ -534,10 +613,12 @@ function DriveCardRow({
 
 function Cloud189Drive({
   status,
+  manage,
   onStatus,
   onExit
 }: {
-  status: CloudStatus
+  status: CloudAccount
+  manage: boolean
   onStatus: (s: CloudStatus) => void
   onExit: () => void
 }) {
@@ -552,6 +633,7 @@ function Cloud189Drive({
   const [browse, setBrowse] = useState<CloudBrowseResult | null>(null)
   const [browsing, setBrowsing] = useState(false)
 
+  const [managing, setManaging] = useState(manage)
   const current = stack[stack.length - 1]
   const famId = familyId || undefined
 
@@ -560,12 +642,12 @@ function Cloud189Drive({
   const loadCapacity = useCallback((fam: string | undefined): void => {
     if (capRetry.current) clearTimeout(capRetry.current)
     void window.yudu.cloud
-      .capacity(fam)
+      .capacity(fam, status.id)
       .then(setCapacity)
       .catch(() => {
         capRetry.current = setTimeout(() => {
           void window.yudu.cloud
-            .capacity(fam)
+            .capacity(fam, status.id)
             .then(setCapacity)
             .catch(() => {})
         }, 3000)
@@ -579,54 +661,54 @@ function Cloud189Drive({
   )
 
   // 云空间、路径与内容在请求成功后一起切换，失败时仍可安全使用原目录。
-  const directoryNavigation = useRef(createDirectoryNavigation<
-    { stack: DirectoryPath; familyId: string }, CloudBrowseResult
-  >({
-    commit: (target, result) => {
-      setStack(target.stack)
-      setFamilyId(target.familyId)
-      setBrowse(result)
-    },
-    error: (error) => setError(errorMessage(error)),
-    busy: setBrowsing
-  }))
-  const browseInto = useCallback(
-    (nextStack: DirectoryPath, nextFamilyId: string): void => {
-      setError('')
-      void directoryNavigation.current.navigate(
-        { stack: nextStack, familyId: nextFamilyId },
-        (target) => window.yudu.cloud.browse(
-          target.stack[target.stack.length - 1]?.id,
-          target.familyId || undefined
-        )
-      )
-    },
-    []
+  const directoryNavigation = useRef(
+    createDirectoryNavigation<{ stack: DirectoryPath; familyId: string }, CloudBrowseResult>({
+      commit: (target, result) => {
+        setStack(target.stack)
+        setFamilyId(target.familyId)
+        setBrowse(result)
+      },
+      error: (error) => setError(errorMessage(error)),
+      busy: setBrowsing
+    })
   )
+  const browseInto = useCallback((nextStack: DirectoryPath, nextFamilyId: string): void => {
+    setError('')
+    void directoryNavigation.current.navigate(
+      { stack: nextStack, familyId: nextFamilyId },
+      (target) =>
+        window.yudu.cloud.browse(
+          target.stack[target.stack.length - 1]?.id,
+          target.familyId || undefined,
+          status.id
+        )
+    )
+  }, [])
 
   const reloadCurrent = useCallback((): void => {
     browseInto(stack, familyId)
   }, [browseInto, stack, familyId])
 
   useEffect(() => {
-    browseInto([], '')
+    if (!manage) browseInto([], '')
     return () => directoryNavigation.current.invalidate()
   }, [browseInto])
 
   // 容量跟随已经成功进入的空间。
   useEffect(() => {
-    loadCapacity(famId)
+    if (status.loggedIn) loadCapacity(famId)
   }, [loadCapacity, famId])
 
   useEffect(() => {
+    if (!status.loggedIn) return
     void window.yudu.cloud
-      .families()
+      .families(status.id)
       .then(setFamilies)
       .catch(() => {})
   }, [])
 
   const logout = async (): Promise<void> => {
-    onStatus(await window.yudu.cloud.logout())
+    onStatus(await window.yudu.cloud.logout(status.id))
     onExit()
   }
 
@@ -635,11 +717,9 @@ function Cloud189Drive({
     () =>
       window.yudu.libraries
         .list()
-        .then((all: MountRow[]) => all.filter((m) => m.kind === 'cloud189')),
-    [version]
-  )
-  const { data: seriesList } = useAsync<Series[]>(
-    () => window.yudu.series.list({ limit: 5000 }),
+        .then((all: MountRow[]) =>
+          all.filter((m) => m.kind === 'cloud189' && (m.source_id ?? '') === status.id)
+        ),
     [version]
   )
 
@@ -649,7 +729,6 @@ function Cloud189Drive({
       : '个人云'
 
   const [confirmId, setConfirmId] = useState<number | null>(null)
-  const [rescanningId, setRescanningId] = useState<number | null>(null)
 
   // 挂载成功的轻反馈：几秒后自动消失（后续扫描进度由右上角浮标接管）
   const [mountedNotice, setMountedNotice] = useState('')
@@ -689,23 +768,10 @@ function Cloud189Drive({
     }
   }
 
-  const rescanMount = async (lib: MountRow): Promise<void> => {
-    setRescanningId(lib.id)
-    setError('')
-    try {
-      await window.yudu.libraries.rescan(lib.id)
-      bump()
-    } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setRescanningId(null)
-    }
-  }
-
-  const addMount = (name: string): void => {
+  const addMount = (name: string, layout: ScanLayout): void => {
     setBusy(true)
     void window.yudu.cloud
-      .addLibrary(current?.id ?? '-11', famId, name)
+      .addLibrary(current?.id ?? '-11', famId, name, layout, status.id)
       .then(() => {
         bump()
         flashMountedNotice(`已挂载「${name}」，开始扫描…`)
@@ -738,10 +804,16 @@ function Cloud189Drive({
             </span>
           }
           action={
-            <Button variant="outline" size="sm" onClick={() => void logout()}>
-              <LogOut />
-              断开
-            </Button>
+            !status.loggedIn ? (
+              <Button size="sm" onClick={onExit}>
+                重新登录
+              </Button>
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => void logout()}>
+                <LogOut />
+                断开
+              </Button>
+            )
           }
         />
         <CardBody>
@@ -773,57 +845,116 @@ function Cloud189Drive({
           )}
 
           {/* 云空间切换：个人云 / 各家庭云 */}
-          <div className="flex flex-wrap gap-2">
-            <SourceChip active={familyId === ''} onClick={() => browseInto([], '')} label="个人云" />
-            {families.map((f) => (
+          {status.loggedIn && (
+            <div className="flex flex-wrap gap-2">
               <SourceChip
-                key={f.id}
-                active={familyId === f.id}
-                onClick={() => browseInto([], f.id)}
-                label={`家庭云：${f.name}`}
+                active={familyId === ''}
+                onClick={() => {
+                  setManaging(false)
+                  browseInto([], '')
+                }}
+                label="个人云"
               />
-            ))}
-          </div>
+              {families.map((f) => (
+                <SourceChip
+                  key={f.id}
+                  active={familyId === f.id}
+                  onClick={() => {
+                    setManaging(false)
+                    browseInto([], f.id)
+                  }}
+                  label={`家庭云：${f.name}`}
+                />
+              ))}
+            </div>
+          )}
         </CardBody>
       </Card>
 
-      <MountListSection
-        mounts={mounts}
-        seriesList={seriesList}
-        spaceLabel={spaceLabel}
-        busy={busy}
-        confirmId={confirmId}
-        setConfirmId={setConfirmId}
-        rescanningId={rescanningId}
-        onRemove={(lib) => void removeMount(lib)}
-        onRescan={(lib) => void rescanMount(lib)}
-        onRename={(lib, name) => renameMount(lib, name)}
-      />
+      <div className="flex flex-wrap gap-2">
+        <SourceChip label="管理已导入资源" active={managing} onClick={() => setManaging(true)} />
+        {status.loggedIn && (
+          <SourceChip
+            label="导入新资源"
+            active={!managing}
+            onClick={() => {
+              setManaging(false)
+              if (!browse) reloadCurrent()
+            }}
+          />
+        )}
+      </div>
+      {managing ? (
+        <MountListSection
+          mounts={mounts}
+          spaceLabel={spaceLabel}
+          busy={busy}
+          confirmId={confirmId}
+          setConfirmId={setConfirmId}
+          onView={
+            status.loggedIn
+              ? (lib) => {
+                  setManaging(false)
+                  browseInto(
+                    [{ id: lib.cloud_folder_id ?? '-11', name: lib.name }],
+                    lib.family_id ?? ''
+                  )
+                }
+              : undefined
+          }
+          onRemove={(lib) => void removeMount(lib)}
+          onRename={(lib, name) => renameMount(lib, name)}
+        />
+      ) : (
+        <BrowseSection
+          stack={stack}
+          browse={browse}
+          browsing={browsing}
+          error={error}
+          onReload={reloadCurrent}
+          onUp={() => {
+            browseInto(stack.slice(0, -1), familyId)
+          }}
+          onRoot={() => {
+            browseInto([], familyId)
+          }}
+          onCrumb={(_s, i) => {
+            browseInto(stack.slice(0, i + 1), familyId)
+          }}
+          onEnter={(f) => browseInto([...stack, f], familyId)}
+          addLabel={`把「${current?.name ?? '根目录'}」加入挂载`}
+          defaultName={
+            current?.name ??
+            (famId ? (families.find((f) => f.id === famId)?.name ?? '家庭云') : '个人云')
+          }
+          mounted={
+            !!mounts?.some(
+              (m) =>
+                m.cloud_folder_id === (current?.id ?? '-11') && (m.family_id ?? '') === familyId
+            )
+          }
+          importFolder={(id, name, layout) =>
+            window.yudu.cloud.addLibrary(id, famId, name, layout, status.id)
+          }
+          onAdd={addMount}
+          addBusy={busy}
+        />
+      )}
 
-      <BrowseSection
-        stack={stack}
-        browse={browse}
-        browsing={browsing}
-        error={error}
-        onReload={reloadCurrent}
-        onUp={() => {
-          browseInto(stack.slice(0, -1), familyId)
-        }}
-        onRoot={() => {
-          browseInto([], familyId)
-        }}
-        onCrumb={(_s, i) => {
-          browseInto(stack.slice(0, i + 1), familyId)
-        }}
-        onEnter={(f) => browseInto([...stack, f], familyId)}
-        addLabel={`把「${current?.name ?? '根目录'}」加入挂载`}
-        defaultName={current?.name ?? (famId ? families.find((f) => f.id === famId)?.name ?? '家庭云' : '个人云')}
-        onAdd={addMount}
-        addBusy={busy}
-      />
-
+      {managing && (
+        <RemoveSource
+          kind="cloud189"
+          id={status.id}
+          count={mounts?.length ?? 0}
+          onRemoved={() => {
+            onStatus({ loggedIn: false, username: '' })
+            bump()
+            onExit()
+          }}
+        />
+      )}
       {mountedNotice && <p className="text-xs text-primary">{mountedNotice}</p>}
-      {error && browse && <p className="text-xs text-destructive">{error}</p>}
+      {error && (managing || browse) && <p className="text-xs text-destructive">{error}</p>}
     </div>
   )
 }
@@ -832,10 +963,12 @@ function Cloud189Drive({
 
 function Cloud115Drive({
   status,
+  manage,
   onStatus,
   onExit
 }: {
   status: CloudStatus
+  manage: boolean
   onStatus: (s: CloudStatus) => void
   onExit: () => void
 }) {
@@ -848,21 +981,23 @@ function Cloud115Drive({
   const [browse, setBrowse] = useState<CloudBrowseResult | null>(null)
   const [browsing, setBrowsing] = useState(false)
 
+  const [managing, setManaging] = useState(manage)
   const current = stack[stack.length - 1]
 
-  const directoryNavigation = useRef(createDirectoryNavigation<DirectoryPath, CloudBrowseResult>({
-    commit: (target, result) => {
-      setStack(target)
-      setBrowse(result)
-    },
-    error: (error) => setError(errorMessage(error)),
-    busy: setBrowsing
-  }))
+  const directoryNavigation = useRef(
+    createDirectoryNavigation<DirectoryPath, CloudBrowseResult>({
+      commit: (target, result) => {
+        setStack(target)
+        setBrowse(result)
+      },
+      error: (error) => setError(errorMessage(error)),
+      busy: setBrowsing
+    })
+  )
   const browseInto = useCallback((nextStack: DirectoryPath): void => {
     setError('')
-    void directoryNavigation.current.navigate(
-      nextStack,
-      (target) => window.yudu.cloud115.browse(target[target.length - 1]?.id)
+    void directoryNavigation.current.navigate(nextStack, (target) =>
+      window.yudu.cloud115.browse(target[target.length - 1]?.id)
     )
   }, [])
 
@@ -871,11 +1006,12 @@ function Cloud115Drive({
   }, [browseInto, stack])
 
   useEffect(() => {
-    browseInto([])
-    void window.yudu.cloud115
-      .capacity()
-      .then(setCapacity)
-      .catch(() => {})
+    if (!manage) browseInto([])
+    if (status.loggedIn)
+      void window.yudu.cloud115
+        .capacity()
+        .then(setCapacity)
+        .catch(() => {})
     return () => directoryNavigation.current.invalidate()
   }, [browseInto])
 
@@ -889,13 +1025,8 @@ function Cloud115Drive({
       window.yudu.libraries.list().then((all: MountRow[]) => all.filter((m) => m.kind === '115')),
     [version]
   )
-  const { data: seriesList } = useAsync<Series[]>(
-    () => window.yudu.series.list({ limit: 5000 }),
-    [version]
-  )
 
   const [confirmId, setConfirmId] = useState<number | null>(null)
-  const [rescanningId, setRescanningId] = useState<number | null>(null)
 
   // 挂载成功的轻反馈：几秒后自动消失（后续扫描进度由右上角浮标接管）
   const [mountedNotice, setMountedNotice] = useState('')
@@ -935,23 +1066,10 @@ function Cloud115Drive({
     }
   }
 
-  const rescanMount = async (lib: MountRow): Promise<void> => {
-    setRescanningId(lib.id)
-    setError('')
-    try {
-      await window.yudu.libraries.rescan(lib.id)
-      bump()
-    } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setRescanningId(null)
-    }
-  }
-
-  const addMount = (name: string): void => {
+  const addMount = (name: string, layout: ScanLayout): void => {
     setBusy(true)
     void window.yudu.cloud115
-      .addLibrary(current?.id ?? '0', name)
+      .addLibrary(current?.id ?? '0', name, layout)
       .then(() => {
         bump()
         flashMountedNotice(`已挂载「${name}」，开始扫描…`)
@@ -984,10 +1102,16 @@ function Cloud115Drive({
             </span>
           }
           action={
-            <Button variant="outline" size="sm" onClick={() => void logout()}>
-              <LogOut />
-              断开
-            </Button>
+            !status.loggedIn ? (
+              <Button size="sm" onClick={onExit}>
+                重新登录
+              </Button>
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => void logout()}>
+                <LogOut />
+                断开
+              </Button>
+            )
           }
         />
         <CardBody>
@@ -1019,43 +1143,77 @@ function Cloud115Drive({
         </CardBody>
       </Card>
 
-      <MountListSection
-        mounts={mounts}
-        seriesList={seriesList}
-        spaceLabel={() => '云空间'}
-        busy={busy}
-        confirmId={confirmId}
-        setConfirmId={setConfirmId}
-        rescanningId={rescanningId}
-        onRemove={(lib) => void removeMount(lib)}
-        onRescan={(lib) => void rescanMount(lib)}
-        onRename={(lib, name) => renameMount(lib, name)}
-      />
+      <div className="flex flex-wrap gap-2">
+        <SourceChip label="管理已导入资源" active={managing} onClick={() => setManaging(true)} />
+        {status.loggedIn && (
+          <SourceChip
+            label="导入新资源"
+            active={!managing}
+            onClick={() => {
+              setManaging(false)
+              if (!browse) reloadCurrent()
+            }}
+          />
+        )}
+      </div>
+      {managing ? (
+        <MountListSection
+          mounts={mounts}
+          spaceLabel={() => '云空间'}
+          busy={busy}
+          confirmId={confirmId}
+          setConfirmId={setConfirmId}
+          onView={
+            status.loggedIn
+              ? (lib) => {
+                  setManaging(false)
+                  browseInto([{ id: lib.cloud_folder_id ?? '0', name: lib.name }])
+                }
+              : undefined
+          }
+          onRemove={(lib) => void removeMount(lib)}
+          onRename={(lib, name) => renameMount(lib, name)}
+        />
+      ) : (
+        <BrowseSection
+          stack={stack}
+          browse={browse}
+          browsing={browsing}
+          error={error}
+          onReload={reloadCurrent}
+          onUp={() => {
+            browseInto(stack.slice(0, -1))
+          }}
+          onRoot={() => {
+            browseInto([])
+          }}
+          onCrumb={(_s, i) => {
+            browseInto(stack.slice(0, i + 1))
+          }}
+          onEnter={(f) => browseInto([...stack, f])}
+          addLabel={`把「${current?.name ?? '根目录'}」加入挂载`}
+          defaultName={current?.name ?? '根目录'}
+          mounted={!!mounts?.some((m) => m.cloud_folder_id === (current?.id ?? '0'))}
+          importFolder={(id, name, layout) => window.yudu.cloud115.addLibrary(id, name, layout)}
+          onAdd={addMount}
+          addBusy={busy}
+        />
+      )}
 
-      <BrowseSection
-        stack={stack}
-        browse={browse}
-        browsing={browsing}
-        error={error}
-        onReload={reloadCurrent}
-        onUp={() => {
-          browseInto(stack.slice(0, -1))
-        }}
-        onRoot={() => {
-          browseInto([])
-        }}
-        onCrumb={(_s, i) => {
-          browseInto(stack.slice(0, i + 1))
-        }}
-        onEnter={(f) => browseInto([...stack, f])}
-        addLabel={`把「${current?.name ?? '根目录'}」加入挂载`}
-        defaultName={current?.name ?? '根目录'}
-        onAdd={addMount}
-        addBusy={busy}
-      />
-
+      {managing && (
+        <RemoveSource
+          kind="115"
+          id={''}
+          count={mounts?.length ?? 0}
+          onRemoved={() => {
+            onStatus({ loggedIn: false, username: '' })
+            bump()
+            onExit()
+          }}
+        />
+      )}
       {mountedNotice && <p className="text-xs text-primary">{mountedNotice}</p>}
-      {error && browse && <p className="text-xs text-destructive">{error}</p>}
+      {error && (managing || browse) && <p className="text-xs text-destructive">{error}</p>}
     </div>
   )
 }

@@ -7,11 +7,13 @@ export type { CloudScanProgress } from '../cloud/scanner'
 export async function scan115Library(
   libraryId: number,
   cloudFolderId: string,
-  onProgress?: (p: import('../cloud/scanner').CloudScanProgress) => void
+  onProgress?: (p: import('../cloud/scanner').CloudScanProgress) => void,
+  options: import('../rescan').ScanRequest = {}
 ): Promise<{ series: number; chapters: number; missing?: number }> {
   return scanCloudLibrary(
     {
       libraryId,
+      options,
       cloudFolderId,
       listAll: cloud115ListAll,
       cacheDir: cloud115CacheDir,

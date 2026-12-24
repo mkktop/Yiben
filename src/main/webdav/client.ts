@@ -12,7 +12,9 @@ export const webdavCacheRoot = (): string => join(app.getPath('userData'), 'cach
 export const webdavCacheDir = (id: number): string => join(webdavCacheRoot(), String(id))
 
 export function normalizeWebDavUrl(value: string): string {
-  const url = new URL(value)
+  const address = value.trim()
+  if (!address || address.startsWith('/') || address.includes('\\')) throw new Error('请输入 WebDAV 地址')
+  const url = new URL(address.includes('://') ? address : `https://${address}`)
   if (
     !['http:', 'https:'].includes(url.protocol) ||
     url.username ||
@@ -109,12 +111,14 @@ export async function limitedText(response: Response, limit = 8 * 1024 * 1024): 
   return (await limitedBuffer(response, limit)).toString('utf8')
 }
 
-export function parseWebDavListing(xml: string, base: string, folder: string): CloudEntry[] {
+export function parseWebDavListing(xml: string, base: string, folder: string, strict = false): CloudEntry[] {
   const parsed = new XMLParser({
     removeNSPrefix: true,
     ignoreAttributes: false,
     isArray: (name) => name === 'response' || name === 'propstat'
   }).parse(xml)
+  if (strict && !Array.isArray(parsed?.multistatus?.response))
+    throw new Error('WebDAV 目录响应不完整，请重新扫描')
   const folderUrl = new URL(resourceUrl(base, folder))
   const seen = new Set<string>()
   const entries: CloudEntry[] = []
@@ -127,6 +131,7 @@ export function parseWebDavListing(xml: string, base: string, folder: string): C
     const prop = (item.propstat ?? []).find((entry: { status?: string }) =>
       /\s200\s/.test(entry.status ?? '')
     )?.prop
+    if (!prop && strict) throw new Error('WebDAV 有目录项无法读取，请检查权限后重试')
     if (!prop) continue
     const isDir =
       prop.resourcetype && Object.prototype.hasOwnProperty.call(prop.resourcetype, 'collection')
@@ -148,23 +153,24 @@ export function parseWebDavListing(xml: string, base: string, folder: string): C
 const PROPFIND_LIST_BODY =
   '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>'
 
-export async function webdavList(id: number, folder = 'root'): Promise<CloudEntry[]> {
+export async function webdavList(id: number, folder = 'root', strict = false): Promise<CloudEntry[]> {
   const { url, headers } = webdavCredentials(id)
-  return webdavListByCreds(url, headers, folder)
+  return webdavListByCreds(url, headers, folder, strict)
 }
 
 /** 按连接表单里的凭据列目录（添加书库前的浏览阶段，配置尚未落库） */
 export async function webdavListByCreds(
   baseUrl: string,
   headers: Record<string, string>,
-  folder = 'root'
+  folder = 'root',
+  strict = false
 ): Promise<CloudEntry[]> {
   const response = await davFetch(resourceUrl(baseUrl, folder), headers, {
     method: 'PROPFIND',
     headers: { Depth: '1', 'Content-Type': 'application/xml' },
     body: PROPFIND_LIST_BODY
   })
-  return parseWebDavListing(await limitedText(response), baseUrl, folder)
+  return parseWebDavListing(await limitedText(response), baseUrl, folder, strict)
 }
 
 /** Depth:0 验证地址确为可访问的目录集合（连接/改凭据时给出准确报错而非笼统失败） */

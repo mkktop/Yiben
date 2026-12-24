@@ -1,3 +1,4 @@
+import { ScanActions } from '@/components/library/ScanActions'
 import { useNavigate } from 'react-router-dom'
 import { BookPlus, Clock, Sparkles } from 'lucide-react'
 import { useAsync } from '@/hooks/useAsync'
@@ -72,7 +73,7 @@ export function HomePage() {
   return (
     <div className="mx-auto max-w-[1400px] space-y-10 p-8">
       <header className="animate-rise-in relative overflow-hidden rounded-2xl bg-gradient-to-br from-ambient/45 via-ambient/15 to-transparent p-8">
-        <h1 className="font-serif text-3xl font-semibold">{greeting()}。</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="font-serif text-3xl font-semibold">{greeting()}。</h1><ScanActions /></div>
         <p className="mt-2 text-sm text-muted-foreground">{dateLabel()} · 继续你的阅读之旅。</p>
       </header>
 

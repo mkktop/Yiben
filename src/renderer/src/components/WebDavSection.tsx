@@ -6,15 +6,8 @@ import { useAsync } from '@/hooks/useAsync'
 import { useDataStore } from '@/stores/data'
 import { errorMessage } from '@/lib/utils'
 import { createDirectoryNavigation } from '@/lib/orderedInteraction'
-import { BrowseSection, MountListSection, type MountRow } from './library/CloudShared'
-import type { CloudBrowseResult, Library, Series } from '@shared/types'
-
-/** 连接表单里的凭据（挂载前只留在内存，浏览与挂载请求随参数带上） */
-interface DavCreds {
-  url: string
-  username: string
-  password: string
-}
+import { BrowseSection, RemoveSource, MountListSection, type MountRow } from './library/CloudShared'
+import type { ScanLayout, CloudBrowseResult, Library } from '@shared/types'
 
 type DirectoryPath = Array<{ id: string; name: string }>
 
@@ -32,8 +25,12 @@ export function WebDavSection() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  /** 连接成功后的浏览阶段；creds 为空表示还在表单阶段 */
-  const [creds, setCreds] = useState<DavCreds | null>(null)
+  const [accountId, setAccountId] = useState('')
+  const [manage, setManage] = useState(false)
+  const { data: accounts, error: accountsError } = useAsync(
+    () => window.yudu.webdav.accounts(),
+    [version]
+  )
   const [stack, setStack] = useState<DirectoryPath>([])
   const [browse, setBrowse] = useState<CloudBrowseResult | null>(null)
   const [browsing, setBrowsing] = useState(false)
@@ -49,17 +46,15 @@ export function WebDavSection() {
   const [editError, setEditError] = useState('')
 
   const [confirmId, setConfirmId] = useState<number | null>(null)
-  const [rescanningId, setRescanningId] = useState<number | null>(null)
   const [removeBusy, setRemoveBusy] = useState(false)
 
   const current = stack[stack.length - 1]
 
-  const { data: libraries } = useAsync<Library[]>(() => window.yudu.libraries.list(), [version])
-  const { data: seriesList } = useAsync<Series[]>(
-    () => window.yudu.series.list({ limit: 5000 }),
-    [version]
+  const { data: libraries } = useAsync<Library[]>(
+    () => window.yudu.libraries.list(),
+    [version, accounts]
   )
-  const mounts = (libraries ?? []).filter((l) => l.kind === 'webdav')
+  const mounts = (libraries ?? []).filter((l) => l.kind === 'webdav' && l.source_id === accountId)
 
   useEffect(
     () => () => {
@@ -86,27 +81,29 @@ export function WebDavSection() {
   )
   const browseInto = useCallback(
     (nextStack: DirectoryPath): void => {
-      if (!creds) return
+      if (!accountId) return
       setError('')
       void directoryNavigation.current.navigate({ stack: nextStack }, (target) =>
-        window.yudu.webdav.browse(creds, target.stack[target.stack.length - 1]?.id ?? 'root')
+        window.yudu.webdav.open(accountId, target.stack[target.stack.length - 1]?.id ?? 'root')
       )
     },
-    [creds]
+    [accountId]
   )
   const reloadCurrent = useCallback((): void => {
     browseInto(stack)
   }, [browseInto, stack])
 
-  /** 连接：验证地址可达并列出根目录，成功即进入浏览阶段（配置尚未落库） */
+  /** 连接：验证地址可达并列出根目录，成功即进入浏览阶段（登录信息仅保留在主进程） */
   const connect = async (): Promise<void> => {
     setBusy(true)
     setError('')
     try {
-      const result = await window.yudu.webdav.probe({ url, username, password })
-      setCreds({ url, username, password })
+      const result = await window.yudu.webdav.connect({ url, username, password })
+      setAccountId(result.id)
+      setPassword('')
+      bump()
       setStack([])
-      setBrowse(result)
+      setBrowse(result.browse)
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -117,18 +114,34 @@ export function WebDavSection() {
   /** 断开浏览：清掉内存里的凭据回到连接表单（已挂载的书库不受影响） */
   const disconnect = (): void => {
     directoryNavigation.current.invalidate()
-    setCreds(null)
+    setAccountId('')
+    setEditingId(null)
+    setManage(false)
+    setConfirmId(null)
     setStack([])
     setBrowse(null)
     setPassword('')
     setError('')
   }
 
-  const addMount = (mountName: string): void => {
-    if (!creds) return
+  const openAccount = (id: string, lib?: MountRow): void => {
+    setAccountId(id)
+    setManage(false)
+    setError('')
+    setEditingId(null)
+    setConfirmId(null)
+    const folder = lib?.cloud_folder_id || 'root'
+    const path = lib && folder !== 'root' ? [{ id: folder, name: lib.name }] : []
+    void directoryNavigation.current.navigate({ stack: path }, () =>
+      window.yudu.webdav.open(id, folder)
+    )
+  }
+
+  const addMount = (mountName: string, layout: ScanLayout): void => {
+    if (!accountId) return
     setBusy(true)
     void window.yudu.webdav
-      .add({ ...creds, name: mountName, rootId: current?.id })
+      .mount(accountId, current?.id ?? 'root', mountName, layout)
       .then(() => {
         bump()
         flashNotice(`已挂载「${mountName}」，开始扫描…`)
@@ -148,19 +161,6 @@ export function WebDavSection() {
       setError(errorMessage(e))
     } finally {
       setRemoveBusy(false)
-    }
-  }
-
-  const rescanMount = async (lib: MountRow): Promise<void> => {
-    setRescanningId(lib.id)
-    setError('')
-    try {
-      await window.yudu.libraries.rescan(lib.id)
-      bump()
-    } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setRescanningId(null)
     }
   }
 
@@ -206,30 +206,107 @@ export function WebDavSection() {
 
   return (
     <div className="space-y-6">
-      {creds ? (
-        <BrowseSection
-          stack={stack}
-          browse={browse}
-          browsing={browsing}
-          error={error}
-          onReload={reloadCurrent}
-          onUp={() => browseInto(stack.slice(0, -1))}
-          onRoot={() => browseInto([])}
-          onCrumb={(_s, i) => browseInto(stack.slice(0, i + 1))}
-          onEnter={(f) => browseInto([...stack, f])}
-          addLabel={`把「${current?.name ?? '根目录'}」加入挂载`}
-          defaultName={current?.name ?? name}
-          onAdd={addMount}
-          addBusy={busy}
-          onExit={{ label: '断开连接', onClick: disconnect }}
-        />
+      {accountsError && (
+        <p role="alert" className="text-destructive">
+          {accountsError}
+        </p>
+      )}
+      {!accountId &&
+        accounts?.map((account) => (
+          <Card key={account.id}>
+            <CardHeader title={`WebDAV · ${account.username}`} />
+            <CardBody>
+              <p className="truncate text-sm text-muted-foreground">{account.url}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setAccountId(account.id)
+                    setManage(true)
+                    setError('')
+                  }}
+                >
+                  管理已导入资源 ·{' '}
+                  {libraries?.filter((lib) => lib.source_id === account.id).length ?? 0}
+                </Button>
+                <Button size="sm" onClick={() => openAccount(account.id)}>
+                  导入新资源
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setUsername(account.username)
+                    setUrl(account.url)
+                    setPassword('')
+                    document
+                      .querySelector<HTMLInputElement>('input[aria-label="WebDAV 密码"]')
+                      ?.focus()
+                  }}
+                >
+                  更新密码
+                </Button>
+              </div>
+            </CardBody>
+          </Card>
+        ))}
+      {accountId && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="ghost" onClick={disconnect}>
+            返回账号列表
+          </Button>
+          <span className="min-w-0 flex-1 truncate text-sm">
+            {accounts?.find((a) => a.id === accountId)?.url}
+          </span>
+          {manage ? (
+            <Button size="sm" onClick={() => openAccount(accountId)}>
+              导入新资源
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                directoryNavigation.current.invalidate()
+                setBrowse(null)
+                setManage(true)
+              }}
+            >
+              管理已导入资源
+            </Button>
+          )}
+        </div>
+      )}
+      {accountId ? (
+        !manage && (
+          <BrowseSection
+            stack={stack}
+            browse={browse}
+            browsing={browsing}
+            error={error}
+            onReload={reloadCurrent}
+            onUp={() => browseInto(stack.slice(0, -1))}
+            onRoot={() => browseInto([])}
+            onCrumb={(_s, i) => browseInto(stack.slice(0, i + 1))}
+            onEnter={(f) => browseInto([...stack, f])}
+            addLabel={`把「${current?.name ?? '根目录'}」加入挂载`}
+            defaultName={current?.name ?? name}
+            mounted={mounts.some((m) => (m.cloud_folder_id || 'root') === (current?.id ?? 'root'))}
+            importFolder={(id, name, layout) =>
+              window.yudu.webdav.mount(accountId, id, name, layout)
+            }
+            onAdd={addMount}
+            addBusy={busy}
+          />
+        )
       ) : (
         <Card>
           <CardHeader title="WebDAV / NAS 书库" />
           <CardBody>
             <p className="text-xs text-muted-foreground">
               输入漫画根目录的 WebDAV 地址，连接后浏览目录树、选择要挂载的文件夹；
-              支持散图、压缩包、PDF 和离线缓存。凭据只保存在本机（系统级加密）。
+              支持散图、压缩包、PDF 和离线缓存。凭据保存在本机，系统加密不可用时会以明文保存。
             </p>
             <div className="grid gap-2 sm:grid-cols-2">
               <Input
@@ -263,26 +340,37 @@ export function WebDavSection() {
               disabled={busy || !url.trim() || !username || !password}
               onClick={() => void connect()}
             >
-              {busy ? '连接中…' : '连接并浏览'}
+              {busy ? '连接中…' : '保存账号并浏览'}
             </Button>
             {error && <p className="text-xs text-destructive">{error}</p>}
           </CardBody>
         </Card>
       )}
 
-      <MountListSection
-        mounts={mounts}
-        seriesList={seriesList}
-        spaceLabel={() => 'WebDAV'}
-        busy={removeBusy}
-        confirmId={confirmId}
-        setConfirmId={setConfirmId}
-        rescanningId={rescanningId}
-        onRemove={(lib) => void removeMount(lib)}
-        onRescan={(lib) => void rescanMount(lib)}
-        onRename={(lib, nextName) => renameMount(lib, nextName)}
-        onEdit={(lib) => startEdit(lib)}
-      />
+      {manage && (
+        <MountListSection
+          mounts={mounts}
+          spaceLabel={() => 'WebDAV'}
+          busy={removeBusy}
+          confirmId={confirmId}
+          setConfirmId={setConfirmId}
+          onRemove={(lib) => void removeMount(lib)}
+          onRename={(lib, nextName) => renameMount(lib, nextName)}
+          onEdit={(lib) => startEdit(lib)}
+          onView={(lib) => openAccount(accountId, lib)}
+        />
+      )}
+      {manage && (
+        <RemoveSource
+          kind="webdav"
+          id={accountId}
+          count={mounts.length}
+          onRemoved={() => {
+            disconnect()
+            bump()
+          }}
+        />
+      )}
 
       {editingId !== null && (
         <Card>
@@ -322,7 +410,12 @@ export function WebDavSection() {
               <Button size="sm" disabled={editBusy} onClick={() => void saveEdit()}>
                 {editBusy ? '验证中…' : '验证并保存'}
               </Button>
-              <Button size="sm" variant="ghost" disabled={editBusy} onClick={() => setEditingId(null)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={editBusy}
+                onClick={() => setEditingId(null)}
+              >
                 取消
               </Button>
             </div>
@@ -332,7 +425,9 @@ export function WebDavSection() {
       )}
 
       {mountedNotice && <p className="text-xs text-primary">{mountedNotice}</p>}
-      {creds && error && browse && <p className="text-xs text-destructive">{error}</p>}
+      {accountId && error && (manage || browse) && (
+        <p className="text-xs text-destructive">{error}</p>
+      )}
     </div>
   )
 }

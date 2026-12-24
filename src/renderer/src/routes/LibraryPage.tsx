@@ -1,9 +1,9 @@
+import { ScanActions } from '@/components/library/ScanActions'
 import { useEffect, useState } from 'react'
 import {
   FolderPlus,
   Library as LibraryIcon,
   ListChecks,
-  RefreshCw,
   Trash2,
   X
 } from 'lucide-react'
@@ -17,6 +17,7 @@ import { errorMessage } from '@/lib/utils'
 import type { Series, SeriesFilter, ShelfInfo } from '@shared/types'
 
 interface LibraryRow {
+  scan_layout?: import('@shared/types').ScanLayout
   id: number
   name: string
   kind: string
@@ -121,9 +122,10 @@ function LibraryManager({
                 </Button>
               )}
             </div>
+            {confirmId !== lib.id && <div className="mt-2 pl-12"><ScanActions target={lib} disabled={busy} /></div>}
             {confirmId === lib.id && (
               <p className="mt-1.5 pl-12 text-xs text-destructive">
-                将从书架移除该库的全部漫画与阅读进度，{lib.kind !== 'local' && '云端缓存及'}
+                将从书架移除该库的全部漫画与阅读进度，{lib.kind !== 'local' && '云端缓存一并清理，'}
                 原文件不受影响。
               </p>
             )}
@@ -147,7 +149,6 @@ export function LibraryPage() {
   /** 虚拟书架筛选；null = 全部 */
   const shelfId = useDataStore((s) => s.libraryShelfId)
   const setShelfId = useDataStore((s) => s.setLibraryShelfId)
-  const [scanning, setScanning] = useState(false)
   const [managing, setManaging] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(new Set())
@@ -214,22 +215,6 @@ export function LibraryPage() {
     // 扫描进行中，进度事件完成后会 bump version
   }
 
-  const rescanAll = async (): Promise<void> => {
-    setScanning(true)
-    try {
-      for (const lib of libraries ?? []) {
-        // 单个库失败不中断其余库；失败原因由主进程 scan:notice 推给右下角浮标
-        try {
-          await window.yudu.libraries.rescan(lib.id)
-        } catch {
-          /* 已由 ScanIndicator 呈现 */
-        }
-      }
-    } finally {
-      setScanning(false)
-    }
-  }
-
   const hasLibraries = (libraries?.length ?? 0) > 0
 
   return (
@@ -286,10 +271,7 @@ export function LibraryPage() {
                       <LibraryIcon />
                       书库管理
                     </Button>
-                    <Button variant="outline" size="sm" onClick={rescanAll} disabled={scanning}>
-                      <RefreshCw className={scanning ? 'animate-spin' : ''} />
-                      重新扫描
-                    </Button>
+                    <ScanActions />
                   </>
                 )}
                 <Button size="sm" onClick={addLibrary}>

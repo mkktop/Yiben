@@ -5,6 +5,8 @@ import type { ShelfInfo, TagInfo } from '../../shared/types'
 import { seriesReading } from '../../shared/reading'
 
 export interface LibraryRow {
+  source_id?: string | null
+  scan_layout?: import('../../shared/types').ScanLayout
   id: number
   name: string
   path: string
@@ -98,6 +100,12 @@ function migrate(db: Database.Database): void {
       path TEXT NOT NULL UNIQUE,
       kind TEXT NOT NULL DEFAULT 'local',
       created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scan_snapshots (
+      library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
+      scope TEXT NOT NULL,
+      data TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS series (
@@ -228,6 +236,8 @@ function migrate(db: Database.Database): void {
   }
   tryAlter('ALTER TABLE libraries ADD COLUMN cloud_folder_id TEXT')
   tryAlter('ALTER TABLE libraries ADD COLUMN family_id TEXT')
+  tryAlter('ALTER TABLE libraries ADD COLUMN source_id TEXT')
+  tryAlter("ALTER TABLE libraries ADD COLUMN scan_layout TEXT NOT NULL DEFAULT 'auto'")
   tryAlter('ALTER TABLE chapters ADD COLUMN cloud_file_id TEXT')
   tryAlter('ALTER TABLE series ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0')
   tryAlter('ALTER TABLE series ADD COLUMN missing INTEGER NOT NULL DEFAULT 0')
@@ -260,6 +270,39 @@ export function rebuildFts(): void {
     INSERT INTO series_fts(rowid, title, author, tags)
     SELECT id, title, COALESCE(author, ''), COALESCE(tags, '') FROM series;
   `)
+}
+
+// 复用整部作品前验证归属和章节数量，布局切换或库记录被移走时重新装配。
+export function ownsSeries(id: number, path: string, chapters: number): boolean {
+  const row = db.prepare(`SELECT COUNT(*) AS total FROM series s
+    JOIN chapters c ON c.series_id = s.id
+    WHERE s.library_id = ? AND s.folder_path = ? AND s.missing = 0`).get(id, path) as { total: number }
+  return row.total === chapters
+}
+
+export function activeSeriesIds(id: number): Set<number> {
+  const rows = db.prepare('SELECT id FROM series WHERE library_id = ? AND missing = 0 AND hidden = 0')
+    .all(id) as { id: number }[]
+  return new Set(rows.map((row) => row.id))
+}
+
+export function setLibrarySource(id: number, source: string): void {
+  db.prepare('UPDATE libraries SET source_id = ? WHERE id = ?').run(source, id)
+}
+
+export function saveScanLayout(id: number, layout: string): void {
+  db.prepare('UPDATE libraries SET scan_layout = ? WHERE id = ?').run(layout, id)
+}
+
+export function loadSnapshot(id: number, scope: string): string | undefined {
+  const row = db.prepare('SELECT data FROM scan_snapshots WHERE library_id = ? AND scope = ?')
+    .get(id, scope) as { data: string } | undefined
+  return row?.data
+}
+
+export function saveSnapshot(id: number, scope: string, data: string): void {
+  db.prepare('INSERT OR REPLACE INTO scan_snapshots (library_id, scope, data) VALUES (?, ?, ?)')
+    .run(id, scope, data)
 }
 
 // ---------- libraries ----------
@@ -899,6 +942,7 @@ export function getChapterByPath(path: string): ChapterRow | undefined {
 }
 
 export interface ChapterSource {
+  sourceId?: string | null
   libraryId: number
   libraryKind: string
   familyId: string | null
@@ -908,7 +952,7 @@ export interface ChapterSource {
 export function getChapterSource(chapterId: number): ChapterSource | undefined {
   return db
     .prepare(
-      `SELECT l.id AS libraryId, l.kind AS libraryKind, l.family_id AS familyId
+      `SELECT l.id AS libraryId, l.kind AS libraryKind, l.family_id AS familyId, l.source_id AS sourceId
        FROM chapters c JOIN series s ON s.id = c.series_id JOIN libraries l ON l.id = s.library_id
        WHERE c.id = ?`
     )

@@ -365,8 +365,12 @@ export async function cloud115ListAll(folderId: string): Promise<CloudEntry[]> {
         body
       })
       const { entries, count } = parseListResponse(resp)
+      if (!Array.isArray(resp.data)) throw new Error('115 网盘未返回目录列表，请重试')
       out.push(...entries)
-      if (entries.length === 0 || (count > 0 && out.length >= count)) break
+      const received = resp.data.length
+      if (count > 0 && offset + received < count && received < PAGE_LIMIT)
+        throw new Error('115 网盘目录分页不完整，请重试')
+      if (!received || (count > 0 && offset + received >= count)) break
     }
   } catch (err) {
     noteApiError(err)

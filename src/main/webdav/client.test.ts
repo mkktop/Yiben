@@ -209,3 +209,11 @@ describe('WebDAV 连接 / 挂载 / 凭据编辑', () => {
     expect(vi.mocked(renameLibrary)).toHaveBeenCalledWith(7, '新名')
   })
 })
+
+it('省略协议使用 HTTPS，扫描不把错误页和无权限条目当成空目录', () => {
+  expect(normalizeWebDavUrl('nas.example:5006/dav')).toBe('https://nas.example:5006/dav/')
+  const url = 'https://nas.example/dav/'
+  expect(() => parseWebDavListing('<html/>', url, 'root', true)).toThrow()
+  const denied = '<multistatus><response><href>/dav/a/</href><status>HTTP/1.1 403 Forbidden</status></response></multistatus>'
+  expect(() => parseWebDavListing(denied, url, 'root', true)).toThrow()
+})

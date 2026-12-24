@@ -1,11 +1,21 @@
-import { getLibrary, listLibraries } from './db'
-import { scanLibrary, type ScanSummary } from './scanner'
+import type { ScanOptions, ScanResult } from '../shared/types'
+import { activeSeriesIds, saveScanLayout, getLibrary, listLibraries } from './db'
+import { scanLibrary } from './scanner'
 import { scanCloudLibrary } from './cloud189/scanner'
 import { scan115Library } from './cloud115/scanner'
 import { broadcast } from './events'
 import { scanWebDavLibrary } from './webdav/scanner'
 
 let scanning = false
+let currentScan: AbortController | undefined
+
+export function cancelScan(): void {
+  currentScan?.abort(new Error('扫描已取消'))
+}
+
+export interface ScanRequest extends ScanOptions {
+  signal?: AbortSignal
+}
 const scanWaiters = new Set<() => void>()
 
 /** 所有独占任务释放锁后通知排队任务，云端长扫描也不会因超时丢掉首扫。 */
@@ -31,31 +41,43 @@ function errText(err: unknown): string {
  * IPC（手动重扫）、文件监听（自动重扫）共用这一个入口，互斥靠 scanning 标志。
  */
 export async function rescanLibrary(
-  libraryId: number
-): Promise<ScanSummary | { series: number; chapters: number }> {
+  libraryId: number,
+  options: ScanOptions = {}
+): Promise<ScanResult> {
+  if (options.mode !== undefined && !['incremental', 'full'].includes(options.mode))
+    throw new Error('未知扫描方式')
+  if (options.layout !== undefined && !['auto', 'single', 'multi'].includes(options.layout))
+    throw new Error('未知扫描结构')
   if (scanning) throw new Error('已有扫描任务在进行中')
   const lib = getLibrary(libraryId)
   if (!lib) throw new Error(`书库不存在：${libraryId}`)
   scanning = true
+  currentScan = new AbortController()
+  const request: ScanRequest = {
+    mode: options.mode,
+    layout: options.layout,
+    signal: currentScan.signal
+  }
+  const report = (p: import('./scanner').ScanProgress): void => {
+    if (p.phase !== 'done') broadcast('scan:progress', { ...p, cancellable: true })
+  }
   try {
+    const before = activeSeriesIds(libraryId)
     const summary =
       lib.kind === 'webdav'
-        ? await scanWebDavLibrary(libraryId, (progress) => broadcast('scan:progress', progress))
+        ? await scanWebDavLibrary(libraryId, report, request)
         : lib.kind === 'cloud189'
           ? await scanCloudLibrary(
               libraryId,
               lib.cloud_folder_id ?? '-11',
               lib.family_id ?? undefined,
-              (p) => broadcast('scan:progress', { ...p, phase: 'reading' })
+              report,
+              request,
+              lib.source_id ?? ''
             )
           : lib.kind === '115'
-            ? await scan115Library(libraryId, lib.cloud_folder_id ?? '0', (p) =>
-                broadcast('scan:progress', { ...p, phase: 'reading' })
-              )
-            : await scanLibrary(libraryId, (p) => {
-                // 终态 done 交给 finally 统一发，避免两处重复或漏发
-                if (p.phase !== 'done') broadcast('scan:progress', p)
-              })
+            ? await scan115Library(libraryId, lib.cloud_folder_id ?? '0', report, request)
+            : await scanLibrary(libraryId, report, request)
 
     if (summary.missing) {
       broadcast('scan:notice', {
@@ -64,11 +86,21 @@ export async function rescanLibrary(
         message: `有 ${summary.missing} 个系列在源目录里找不到了。它们的阅读进度已保留，重新挂载/改回目录后再扫描即可恢复。`
       })
     }
-    return summary
+    if (options.layout) saveScanLayout(libraryId, options.layout)
+    const after = activeSeriesIds(libraryId)
+    const added = [...after].filter((id) => !before.has(id)).length
+    const removed = before.size + added - after.size
+    const reused = 'reused' in summary ? Number(summary.reused) : 0
+    return { ...summary, added, removed, reused }
   } catch (err) {
-    broadcast('scan:notice', { libraryId, level: 'error', message: errText(err) })
+    broadcast('scan:notice', {
+      libraryId,
+      level: currentScan.signal.aborted ? 'warn' : 'error',
+      message: errText(err)
+    })
     throw err
   } finally {
+    currentScan = undefined
     releaseScan()
     broadcast('scan:progress', { libraryId, phase: 'done' })
   }
@@ -77,11 +109,11 @@ export async function rescanLibrary(
 /**
  * 重新登录（尤其换了账号）后自动补扫该网盘的全部挂载：
  * 旧目录可能已失配（missing 策略接管），新账号内容也要被发现。
- * 增量扫描下未变化的库只花「根目录 + 一级目录列举」，自动补扫成本可控。
+ * 增量扫描命中目录快照时只需列举根目录。
  */
-export function queueProviderRescan(kind: string): void {
+export function queueProviderRescan(kind: string, sourceId = ''): void {
   for (const lib of listLibraries()) {
-    if (lib.kind === kind) queueRescan(lib.id)
+    if (lib.kind === kind && (lib.source_id ?? '') === sourceId) queueRescan(lib.id)
   }
 }
 

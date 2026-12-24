@@ -1,3 +1,5 @@
+import { LayoutPicker, ScanActions } from './ScanActions'
+import { useDataStore, useScanStore } from '@/stores/data'
 import { useState } from 'react'
 import {
   ArrowLeft,
@@ -14,11 +16,14 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
-import { cn } from '@/lib/utils'
-import type { CloudBrowseResult, Series } from '@shared/types'
+import { cn, errorMessage } from '@/lib/utils'
+import type { CloudBrowseResult, ScanLayout } from '@shared/types'
 
 /** 挂载目录（libraries 表里的云端/WebDAV 库） */
 export interface MountRow {
+  source_id?: string | null
+  scan_layout?: ScanLayout
+  series_count?: number
   id: number
   name: string
   path: string
@@ -57,34 +62,28 @@ export function KindBadge({ kind }: { kind: string }) {
  */
 export function MountListSection({
   mounts,
-  seriesList,
   spaceLabel,
   busy,
   confirmId,
   setConfirmId,
-  rescanningId,
   onRemove,
-  onRescan,
   onRename,
+  onView,
   onEdit
 }: {
   mounts: MountRow[] | undefined
-  seriesList: Series[] | undefined
   spaceLabel: (lib: MountRow) => string
   busy: boolean
   confirmId: number | null
   setConfirmId: (id: number | null) => void
-  rescanningId: number | null
   onRemove: (lib: MountRow) => void
-  onRescan: (lib: MountRow) => void
   onRename?: (lib: MountRow, name: string) => Promise<void> | void
+  onView?: (lib: MountRow) => void
   onEdit?: (lib: MountRow) => void
 }) {
+  const scanning = useScanStore((s) => s.active)
   const [renaming, setRenaming] = useState<{ id: number; value: string } | null>(null)
   const [renameBusy, setRenameBusy] = useState(false)
-
-  const seriesCount = (libraryId: number): number =>
-    (seriesList ?? []).filter((s) => s.library_id === libraryId).length
 
   const submitRename = async (lib: MountRow): Promise<void> => {
     const name = renaming?.value.trim()
@@ -101,7 +100,7 @@ export function MountListSection({
   return (
     <Card>
       <CardHeader
-        title="已挂载目录"
+        title="管理已导入资源"
         action={<span className="text-xs text-muted-foreground">{mounts?.length ?? 0} 个</span>}
       />
       <CardBody>
@@ -160,7 +159,7 @@ export function MountListSection({
                           <KindBadge kind={lib.kind} />
                         </p>
                         <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                          {spaceLabel(lib)} · {seriesCount(lib.id)} 部漫画
+                          {spaceLabel(lib)} · {lib.series_count ?? 0} 部漫画
                         </p>
                       </>
                     )}
@@ -171,7 +170,7 @@ export function MountListSection({
                         size="sm"
                         variant="destructive"
                         className="h-7 px-2.5 text-xs"
-                        disabled={busy}
+                        disabled={scanning || busy}
                         onClick={() => onRemove(lib)}
                       >
                         确认移除
@@ -181,32 +180,29 @@ export function MountListSection({
                         variant="ghost"
                         className="h-7 px-2.5 text-xs"
                         onClick={() => setConfirmId(null)}
-                        disabled={busy}
+                        disabled={scanning || busy}
                       >
                         取消
                       </Button>
                     </div>
                   ) : (
                     <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2 text-xs text-muted-foreground"
-                        disabled={rescanningId !== null}
-                        onClick={() => onRescan(lib)}
-                        title="重新扫描该目录"
-                      >
-                        <RefreshCw
-                          className={cn('size-3.5', rescanningId === lib.id && 'animate-spin')}
-                        />
-                        {rescanningId === lib.id ? '扫描中' : '重扫'}
-                      </Button>
+                      {onView && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => onView(lib)}
+                        >
+                          在网盘中查看
+                        </Button>
+                      )}
                       {onRename && (
                         <Button
                           size="sm"
                           variant="ghost"
                           className="size-7 p-0 text-muted-foreground"
-                          disabled={busy || renameBusy}
+                          disabled={scanning || busy || renameBusy}
                           onClick={() => setRenaming({ id: lib.id, value: lib.name })}
                           title="改名"
                         >
@@ -218,7 +214,7 @@ export function MountListSection({
                           size="sm"
                           variant="ghost"
                           className="h-7 px-2 text-xs text-muted-foreground"
-                          disabled={busy || renameBusy}
+                          disabled={scanning || busy || renameBusy}
                           onClick={() => onEdit(lib)}
                           title="编辑连接信息"
                         >
@@ -229,7 +225,7 @@ export function MountListSection({
                         size="sm"
                         variant="ghost"
                         className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
-                        disabled={busy}
+                        disabled={scanning || busy}
                         onClick={() => setConfirmId(lib.id)}
                       >
                         <Trash2 className="size-3.5" />
@@ -238,9 +234,14 @@ export function MountListSection({
                     </div>
                   )}
                 </div>
+                {confirmId !== lib.id && (
+                  <div className="mt-1 pl-7">
+                    <ScanActions target={lib} disabled={busy} />
+                  </div>
+                )}
                 {confirmId === lib.id && (
                   <p className="mt-1.5 pl-7 text-xs text-destructive">
-                    将从书架移除该目录的全部漫画与阅读进度，云端缓存一并清理，云端原文件不受影响。
+                    将从书架移除该目录的全部漫画与阅读进度，云端缓存一并清理，账号和云端原文件不受影响。
                   </p>
                 )}
               </div>
@@ -270,6 +271,8 @@ export function BrowseSection({
   addLabel,
   defaultName,
   onAdd,
+  mounted,
+  importFolder,
   addBusy,
   onExit
 }: {
@@ -285,19 +288,49 @@ export function BrowseSection({
   addLabel: string
   /** 挂载名称输入的预填值（当前目录名） */
   defaultName: string
-  onAdd: (name: string) => void
+  onAdd: (name: string, layout: ScanLayout) => void
+  mounted: boolean
+  importFolder: (id: string, name: string, layout: ScanLayout) => Promise<unknown>
   addBusy: boolean
   /** 退出浏览（WebDAV 连接阶段的「断开」） */
   onExit?: { label: string; onClick: () => void }
 }) {
+  const [layout, setLayout] = useState<ScanLayout>('multi')
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState(defaultName)
-  // 目录切换后重置输入内容，避免上一个目录的名字带到新目录
-  const [lastDefault, setLastDefault] = useState(defaultName)
-  if (defaultName !== lastDefault) {
-    setLastDefault(defaultName)
+  const bump = useDataStore((state) => state.bump)
+  const [selected, setSelected] = useState<string[]>([])
+  const [importing, setImporting] = useState(false)
+  const [report, setReport] = useState('')
+  const [previous, setPrevious] = useState(browse)
+  if (previous !== browse) {
+    setPrevious(browse)
     setName(defaultName)
     setNaming(false)
+    setSelected([])
+  }
+  const pending = (browse?.folders ?? []).filter((folder) => !folder.mounted)
+  const batchImport = async (): Promise<void> => {
+    setImporting(true)
+    const failed: string[] = []
+    let count = 0
+    for (const folder of pending.filter((f) => selected.includes(f.id))) {
+      try {
+        await importFolder(folder.id, folder.name, layout)
+        count++
+      } catch (err) {
+        failed.push(`${folder.name}：${errorMessage(err)}`)
+      }
+    }
+    setReport(
+      `已导入 ${count} 个文件夹` +
+        (failed.length
+          ? `，失败 ${failed.length} 个。${failed.slice(0, 3).join('、')}`
+          : '，已安排扫描。')
+    )
+    setImporting(false)
+    bump()
+    onReload()
   }
 
   return (
@@ -312,7 +345,12 @@ export function BrowseSection({
         action={
           <div className="flex items-center gap-1">
             {onExit && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onExit.onClick}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={onExit.onClick}
+              >
                 {onExit.label}
               </Button>
             )}
@@ -378,20 +416,37 @@ export function BrowseSection({
           ) : (
             <>
               {browse.folders.map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => onEnter(f)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-sm transition-colors hover:bg-accent/60"
-                >
-                  <Folder className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{f.name}</span>
-                  {f.mounted && (
-                    <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
-                      已挂载
-                    </span>
-                  )}
-                  <span className="ml-auto shrink-0 text-xs text-muted-foreground">进入</span>
-                </button>
+                <div key={f.id} className="flex items-center gap-1 pl-2">
+                  <input
+                    type="checkbox"
+                    aria-label={`选择文件夹 ${f.name}`}
+                    disabled={importing || f.mounted}
+                    checked={selected.includes(f.id)}
+                    onChange={(e) => {
+                      setNaming(false)
+                      setReport('')
+                      setSelected(
+                        e.target.checked
+                          ? [...selected, f.id]
+                          : selected.filter((id) => id !== f.id)
+                      )
+                    }}
+                  />
+                  <button
+                    disabled={importing}
+                    onClick={() => onEnter(f)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-sm transition-colors hover:bg-accent/60"
+                  >
+                    <Folder className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{f.name}</span>
+                    {f.mounted && (
+                      <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
+                        已挂载
+                      </span>
+                    )}
+                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">进入</span>
+                  </button>
+                </div>
               ))}
               {browse.files.length > 0 && (
                 <div className="mt-1 rounded-lg border bg-muted/30 px-3 py-1.5">
@@ -421,7 +476,47 @@ export function BrowseSection({
           )}
         </div>
 
-        {naming ? (
+        {report && (
+          <p role="status" className="mt-2 text-xs text-muted-foreground">
+            {report}
+          </p>
+        )}
+        {pending.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={importing || browsing || addBusy}
+              onClick={() => {
+                setNaming(false)
+                setSelected(selected.length === pending.length ? [] : pending.map((f) => f.id))
+              }}
+            >
+              {selected.length === pending.length ? '取消全选' : '全选未导入目录'}
+            </Button>
+            {!!selected.length && (
+              <>
+                <LayoutPicker layout={layout} onChange={setLayout} disabled={importing} />
+                <Button
+                  size="sm"
+                  disabled={importing || browsing || addBusy}
+                  onClick={() => void batchImport()}
+                >
+                  {importing ? '正在导入…' : `导入选中的 ${selected.length} 个文件夹`}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={importing}
+                  onClick={() => setSelected([])}
+                >
+                  取消
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+        {selected.length ? null : naming ? (
           <div className="mt-3 flex items-center gap-2">
             <Input
               autoFocus
@@ -431,18 +526,19 @@ export function BrowseSection({
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && name.trim() && !addBusy && !browsing) {
-                  onAdd(name.trim())
+                  onAdd(name.trim(), layout)
                   setNaming(false)
                 }
                 if (e.key === 'Escape') setNaming(false)
               }}
               placeholder="挂载名称"
             />
+            <LayoutPicker layout={layout} onChange={setLayout} disabled={addBusy} />
             <Button
               size="sm"
               disabled={addBusy || browsing || !name.trim()}
               onClick={() => {
-                onAdd(name.trim())
+                onAdd(name.trim(), layout)
                 setNaming(false)
               }}
             >
@@ -457,14 +553,69 @@ export function BrowseSection({
           <Button
             size="sm"
             className="mt-3 w-full"
-            disabled={addBusy || browsing || !browse}
+            disabled={mounted || addBusy || browsing || !browse}
             onClick={() => setNaming(true)}
           >
             <FolderPlus />
-            {addLabel}
+            {mounted ? '当前目录已导入为书库' : addLabel}
           </Button>
         )}
       </CardBody>
     </Card>
+  )
+}
+
+/** 清除账号需要单独确认，和仅移除挂载分开。 */
+export function RemoveSource({
+  kind,
+  id,
+  count,
+  onRemoved
+}: {
+  kind: 'cloud189' | '115' | 'webdav'
+  id: string
+  count: number
+  onRemoved: () => void
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const scanning = useScanStore((s) => s.active)
+  const remove = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      await window.yudu.cloud.removeSource(kind, id)
+      onRemoved()
+      setConfirm(false)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return confirm ? (
+    <div className="space-y-2 rounded-lg border border-destructive/30 p-3 text-xs">
+      <p>移除账号会清除登录信息、{count} 个挂载目录的阅读记录和离线缓存。云端文件不受影响。</p>
+      <Button
+        size="sm"
+        variant="destructive"
+        disabled={busy || scanning}
+        onClick={() => void remove()}
+      >
+        确认移除账号及目录
+      </Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm(false)}>
+        取消
+      </Button>
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  ) : (
+    <Button variant="ghost" size="sm" disabled={scanning} onClick={() => setConfirm(true)}>
+      移除账号
+    </Button>
   )
 }

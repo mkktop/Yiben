@@ -59,7 +59,8 @@ const SCAN_CONCURRENCY = 4
  */
 export async function scanLibrary(
   libraryId: number,
-  onProgress?: (p: ScanProgress) => void
+  onProgress?: (p: ScanProgress) => void,
+  options: import('../rescan').ScanRequest = {}
 ): Promise<ScanSummary> {
   const started = Date.now()
   const lib = getLibrary(libraryId)
@@ -81,12 +82,17 @@ export async function scanLibrary(
     seriesInputs.push({ folder: join(lib.path, f), isSingleFile: true })
   }
 
+  if ((options.layout ?? lib.scan_layout) === 'single') {
+    seriesInputs.splice(0, seriesInputs.length, { folder: lib.path, isSingleFile: false })
+  }
+
   let done = 0
   const seenSeriesPaths: string[] = []
 
   let cursor = 0
   const worker = async (): Promise<void> => {
     for (;;) {
+      options.signal?.throwIfAborted()
       const i = cursor++
       if (i >= seriesInputs.length) return
       onProgress?.({
@@ -96,7 +102,7 @@ export async function scanLibrary(
         total: seriesInputs.length,
         title: baseTitle(seriesInputs[i].folder)
       })
-      const folderPath = await scanOneLocalSeries(libraryId, seriesInputs[i])
+      const folderPath = await scanOneLocalSeries(libraryId, seriesInputs[i], options.mode === 'full')
       seenSeriesPaths.push(folderPath)
       done++
     }
@@ -110,6 +116,7 @@ export async function scanLibrary(
     if (result.status === 'rejected') throw result.reason
   }
 
+  options.signal?.throwIfAborted()
   const retired = retireSeriesNotIn(libraryId, seenSeriesPaths)
   if (retired.deletedSeries.length > 0) {
     await removeSeriesArtifacts(retired.deletedSeries, retired.deletedChapters)
@@ -143,7 +150,7 @@ export interface SeriesInput {
  * 扫描单个本地系列（目录或单文件）：建系列行、章节行、封面。
  * 整库扫描与「单系列重扫」共用；返回系列目录路径（供整库扫描的 retire 对账）。
  */
-export async function scanOneLocalSeries(libraryId: number, input: SeriesInput): Promise<string> {
+export async function scanOneLocalSeries(libraryId: number, input: SeriesInput, full = false): Promise<string> {
   const title0 = baseTitle(input.folder)
 
   let chapters: Array<{ path: string; isDir: boolean; name: string }>
@@ -181,7 +188,7 @@ export async function scanOneLocalSeries(libraryId: number, input: SeriesInput):
         .then(parseComicInfoXml)
         .catch(() => null)
     : await readComicInfo(input.folder)
-  const probed = dirInfo !== null || seriesMetaProbed(input.folder)
+  const probed = dirInfo !== null || (!full && seriesMetaProbed(input.folder))
   let info = dirInfo
   if (!info && !probed) info = await readComicInfoFromArchives(chapters)
   if (!info && !probed) info = await readEpubChapterMetadata(chapters)
@@ -241,7 +248,7 @@ export async function scanOneLocalSeries(libraryId: number, input: SeriesInput):
       /* ignore */
     }
 
-    const existing = kindCorrected ? null : getChapterMetaIfUnchanged(ch.path, size, mtime)
+    const existing = kindCorrected || (full && kind !== 'pdf') ? null : getChapterMetaIfUnchanged(ch.path, size, mtime)
     if (existing !== null && (existing > 0 || kind === 'pdf')) {
       // 增量沿用：>0 页是已验证的成功态；PDF 页数由渲染进程回填
       page_count = existing

@@ -251,7 +251,8 @@ export async function ensureCached(
   onProgress?: (p: DownloadProgress) => void,
   signal?: AbortSignal,
   resolveUrl?: (fileId: string) => Promise<string>,
-  requestHeaders?: Record<string, string>
+  requestHeaders?: Record<string, string>,
+  reportError = noteCloudError
 ): Promise<string> {
   if (maintenance) throw new Error('缓存正在清理，请稍后重试')
   signal?.throwIfAborted()
@@ -279,7 +280,8 @@ export async function ensureCached(
     expectedSize,
     onProgress,
     combined,
-    requestHeaders
+    requestHeaders,
+    reportError
   ).finally(() => {
     inflight.delete(destPath)
     controllers.delete(destPath)
@@ -295,7 +297,8 @@ async function download(
   expectedSize: number,
   onProgress?: (p: DownloadProgress) => void,
   signal?: AbortSignal,
-  requestHeaders?: Record<string, string>
+  requestHeaders?: Record<string, string>,
+  reportError = noteCloudError
 ): Promise<string> {
   const index = await loadIndex()
   signal?.throwIfAborted()
@@ -399,7 +402,7 @@ async function download(
         } catch (err) {
           await rm(longPath(tmp), { force: true }).catch(() => {})
           if (signal?.aborted || err instanceof CacheQuotaError) throw err
-          if (noteCloudError(err) === 'session' || attempt >= 2) throw err
+          if (reportError(err) === 'session' || attempt >= 2) throw err
           loaded = 0
           await sleep(backoffDelay(attempt), signal)
         }
@@ -407,7 +410,7 @@ async function download(
         if (
           signal?.aborted ||
           err instanceof CacheQuotaError ||
-          noteCloudError(err) === 'session' ||
+          reportError(err) === 'session' ||
           attempt >= 2
         )
           throw err

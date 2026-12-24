@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   scan: vi.fn(),
   broadcast: vi.fn()
 }))
-vi.mock('./db', () => ({ getLibrary: mocks.library }))
+vi.mock('./db', () => ({ getLibrary: mocks.library, activeSeriesIds: () => new Set(), saveScanLayout: vi.fn() }))
 vi.mock('./scanner', () => ({ scanLibrary: mocks.scan }))
 vi.mock('./cloud189/scanner', () => ({ scanCloudLibrary: vi.fn() }))
 vi.mock('./cloud115/scanner', () => ({ scan115Library: vi.fn() }))
@@ -120,4 +120,23 @@ describe('扫描排队与互斥', () => {
     expect(await opening).toBe('文件已打开')
     expect(isScanning()).toBe(false)
   })
+})
+
+it('取消后释放互斥并停止提交扫描结构，下一轮可完整扫描', async () => {
+  const { cancelScan, rescanLibrary, isScanning } = await import('./rescan')
+  const { saveScanLayout } = await import('./db')
+  const gate = deferred()
+  mocks.scan.mockImplementationOnce(async (_id, _progress, options) => {
+    await gate.promise
+    options.signal.throwIfAborted()
+  })
+  const scan = rescanLibrary(1, { mode: 'full', layout: 'single' })
+  cancelScan()
+  gate.resolve()
+  await expect(scan).rejects.toThrow('扫描已取消')
+  expect(isScanning()).toBe(false)
+  expect(saveScanLayout).not.toHaveBeenCalled()
+  await rescanLibrary(1, { mode: 'full', layout: 'multi' })
+  expect(mocks.scan.mock.calls[1][2].mode).toBe('full')
+  expect(saveScanLayout).toHaveBeenCalledWith(1, 'multi')
 })

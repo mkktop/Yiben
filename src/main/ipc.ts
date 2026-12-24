@@ -2,6 +2,8 @@ import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { readFile } from 'fs/promises'
 import {
   addLibrary,
+  countByLibrary,
+  saveScanLayout, openDb, setLibrarySource,
   bookmarksForSeries,
   chaptersBySeries,
   continueReading,
@@ -43,18 +45,9 @@ import {
 } from './db'
 import { scanOneLocalSeries } from './scanner'
 import { runDiagnose } from './diagnose'
-import { rescanLibrary, runExclusiveScan, isScanning, queueRescan, queueProviderRescan } from './rescan'
-import {
-  cloudCapacity,
-  cloudFamilies,
-  cloudListAll,
-  cloudLogin,
-  cloudLogout,
-  cloudQrPoll,
-  cloudQrStart,
-  cloudRestore,
-  cloudStatus
-} from './cloud189/client'
+import { cancelScan, rescanLibrary, runExclusiveScan, isScanning, queueRescan, queueProviderRescan } from './rescan'
+import { cloudSession } from './cloud189/client'
+import { davAccounts, davConnection, forgetDavAccount, saveDavAccount, syncDavMount } from './webdav/accounts'
 import {
   cloud115Capacity,
   cloud115ListAll,
@@ -88,12 +81,17 @@ import { longPath } from './util/paths'
 import { createBackup, listBackups, scheduleRestore } from './backup'
 import { offlineStatus, setOfflinePinned } from './cloud189/offline'
 import { addWebDav, updateWebDav, webdavBrowseByCreds, webdavList, webdavMountIdentity, webdavProbe, normalizeWebDavUrl, resourceUrl } from './webdav/client'
-import type { CloudBrowseResult, WebDavConfig } from '../shared/types'
+import type { ScanLayout, CloudBrowseResult, WebDavConfig } from '../shared/types'
 import type { CloudEntry } from './cloud115/parsing'
 import { logReadingTime } from './db'
 import { searchMetadata, applyMetadata, writeComicInfo } from './metadata'
 import { mergeSeries, mergeSources, unmergeSeries } from './seriesMerge'
 import { normalizeReaderPrefs } from '../shared/readerPrefs'
+
+function firstScan(lib: LibraryRow, layout?: ScanLayout): void {
+  if (layout && ['auto', 'multi', 'single'].includes(layout)) saveScanLayout(lib.id, layout)
+  queueRescan(lib.id)
+}
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -129,9 +127,9 @@ function webdavMountedMatcher(c: { url: string; username: string }): (e: CloudEn
 }
 
 /** 显式登录成功：清除全局的会话失效横幅，并自动补扫该网盘的全部挂载 */
-function afterRelogin(provider: 'cloud189' | '115'): void {
+function afterRelogin(provider: 'cloud189' | '115', id = ''): void {
   broadcast('cloud:session', { provider, loggedIn: true })
-  queueProviderRescan(provider)
+  queueProviderRescan(provider, id)
 }
 
 /** 渲染层可读写的应用配置键（白名单：settings 表里还有加密凭据等敏感键，不能开放） */
@@ -170,12 +168,34 @@ export function registerIpc(): void {
   // 与天翼/115 同一交互形态：连接（验证 + 列根目录）→ 按凭据浏览 → 选定目录再挂载
   ipcMain.handle('webdav:add', async (_event, config: WebDavConfig) => {
     const lib = await addWebDav(config)
-    queueRescan(lib.id)
+    setLibrarySource(lib.id, saveDavAccount(config))
+    firstScan(lib, config.layout)
     return lib
   })
   ipcMain.handle('webdav:list', (_event, payload: { id: number; folder: string }) =>
     webdavList(payload.id, payload.folder)
   )
+  ipcMain.handle('webdav:accounts', () => davAccounts())
+  ipcMain.handle('webdav:connect', async (_e, data: Omit<WebDavConfig, 'name'>) => {
+    const entries = await webdavProbe(data)
+    const id = saveDavAccount(data)
+    return { id, browse: toBrowseResult(entries, webdavMountedMatcher(data)) }
+  })
+  ipcMain.handle('webdav:open', async (_e, id: string, folder: string) => {
+    const c = davConnection(id)
+    return toBrowseResult(await webdavBrowseByCreds(c, folder), webdavMountedMatcher(c))
+  })
+  ipcMain.handle('webdav:mount', async (_e, id: string, folder: string, name: string, layout: ScanLayout) => {
+    const c = davConnection(id)
+    const target = webdavMountIdentity(resourceUrl(c.url, folder), c.username)
+    if (listLibraries().some((l) => l.path === `webdav://${target}`))
+      throw new Error('该目录已导入，请在已导入资源中管理')
+    const lib = await addWebDav({ ...c, rootId: folder, name })
+    setLibrarySource(lib.id, id)
+    setLibraryCloudMeta(lib.id, folder, null)
+    firstScan(lib, layout)
+    return lib
+  })
   ipcMain.handle('webdav:probe', async (_event, c: { url: string; username: string; password: string }) =>
     toBrowseResult(await webdavProbe(c), webdavMountedMatcher(c))
   )
@@ -191,7 +211,11 @@ export function registerIpc(): void {
       _event,
       payload: { id: number; name?: string; url?: string; username?: string; password?: string }
     ) => {
+      if (isScanning()) throw new Error('请等待扫描完成后再编辑连接')
+      const oldPath = getLibrary(payload.id)?.path
       const lib = await updateWebDav(payload.id, payload)
+      syncDavMount(lib.id, oldPath)
+      if (oldPath !== lib.path) setLibraryCloudMeta(lib.id, 'root', null)
       broadcast('library:changed', {})
       return lib
     }
@@ -242,7 +266,9 @@ export function registerIpc(): void {
     return reapplyBossKey()
   })
 
-  ipcMain.handle('libraries:list', () => listLibraries())
+  ipcMain.handle('libraries:list', () =>
+    listLibraries().map((lib) => ({ ...lib, series_count: countByLibrary(lib.id).series }))
+  )
 
   ipcMain.handle('libraries:rename', (_e, payload: { id: number; name: string }) => {
     const name = payload.name.trim()
@@ -267,24 +293,36 @@ export function registerIpc(): void {
     return lib
   })
 
-  ipcMain.handle('libraries:remove', async (_e, id: number) => {
+  const removeMount = async (lib: LibraryRow): Promise<void> => {
+    const artifacts = libraryArtifacts(lib.id)
+    if (lib.kind !== 'local') await clearLibraryCache(lib.id)
+    removeLibrary(lib.id)
+    await removeSeriesArtifacts(artifacts.seriesIds, artifacts.chapterIds)
+  }
+  ipcMain.handle('libraries:remove', (_e, id: number) => runExclusiveScan(async () => {
     const lib = getLibrary(id)
     if (!lib) return
-    // 整个删除流程都在扫描互斥内：先检查后删除之间隔着 await clearLibraryCache，
-    // 不进互斥的话扫描可能在间隙里启动，出现边扫边删的状态错乱
-    await runExclusiveScan(async () => {
-      // 先取产物清单：删除后章节行会被级联清掉，就查不到了
-      const artifacts = libraryArtifacts(id)
-      // 云端书库：章节行随删除级联消失，先清掉它们的缓存产物
-      if (lib.kind !== 'local') await clearLibraryCache(id)
-      removeLibrary(id)
-      await removeSeriesArtifacts(artifacts.seriesIds, artifacts.chapterIds)
-      // 重建监听集合，释放已删库的 watcher（此前残留监听会反复触发失效重扫）
-      if (getSetting('autoRescan', true)) startWatchers()
-    })
-  })
+    if (lib.kind === 'webdav') davAccounts()
+    await removeMount(lib)
+    if (lib.kind === 'local' && getSetting('autoRescan', true)) startWatchers()
+  }))
+  ipcMain.handle('cloud:removeSource', (_e, kind: string, id: string) => runExclusiveScan(async () => {
+    if (!['webdav', 'cloud189', '115'].includes(kind) || typeof id !== 'string') throw new Error('未知账号')
+    if (kind === 'webdav' && !davAccounts().some((account) => account.id === id))
+      throw new Error('未知账号')
+    if (kind === 'cloud189') cloudSession(id)
+    if (kind === '115' && id) throw new Error('未知账号')
+    for (const lib of listLibraries()) {
+      if (lib.kind === kind && (lib.source_id ?? '') === id) await removeMount(lib)
+    }
+    if (kind === 'webdav') forgetDavAccount(id)
+    else if (kind === 'cloud189') await cloudSession(id).cloudLogout()
+    else cloud115Logout()
+    broadcast('library:changed', {})
+  }))
 
-  ipcMain.handle('libraries:rescan', (_e, id: number) => rescanLibrary(id))
+  ipcMain.handle('libraries:cancelScan', () => cancelScan())
+  ipcMain.handle('libraries:rescan', (_e, id: number, options?: import('../shared/types').ScanOptions) => rescanLibrary(id, options))
 
   // 库体检（只读诊断）：与扫描共用互斥锁与进度浮标
   ipcMain.handle('diagnose:run', (_e, libraryId?: number) => runDiagnose(libraryId || undefined))
@@ -498,32 +536,35 @@ export function registerIpc(): void {
 
   // ---------- 天翼云盘 ----------
 
-  ipcMain.handle('cloud:status', () => cloudStatus())
-
-  ipcMain.handle('cloud:login', (_e, payload: { username: string; password: string }) =>
-    cloudLogin(payload.username, payload.password).then(() => {
-      afterRelogin('cloud189')
-      return cloudStatus()
-    })
-  )
-
-  // 扫码登录：qrStart 取官方二维码图片，qrPoll 轮询扫码状态（确认后完成会话建立）
-  ipcMain.handle('cloud:qrStart', () => cloudQrStart())
-  ipcMain.handle('cloud:qrPoll', async () => {
-    const result = await cloudQrPoll()
-    if (result.state === 'done') afterRelogin('cloud189')
+  const accountIds = (): string[] => {
+    const keys = openDb().prepare('SELECT key FROM settings WHERE key LIKE ? AND value <> ?')
+      .all('cloud189-cred:%', 'null') as { key: string }[]
+    const mounted = listLibraries().filter((lib) => lib.kind === 'cloud189').map((lib) => lib.source_id ?? '')
+    return [...new Set(['', ...mounted, ...keys.map(({ key }) => key.slice('cloud189-cred:'.length))])]
+  }
+  ipcMain.handle('cloud:accounts', () => accountIds().map((id) => ({ id, ...cloudSession(id).cloudStatus() })))
+  ipcMain.handle('cloud:status', (_e, id?: string) => cloudSession(id).cloudStatus())
+  ipcMain.handle('cloud:login', async (_e, payload: { username: string; password: string; id?: string }) => {
+    const session = cloudSession(payload.id)
+    await session.cloudLogin(payload.username, payload.password)
+    afterRelogin('cloud189', payload.id)
+    return session.cloudStatus()
+  })
+  ipcMain.handle('cloud:qrStart', (_e, id?: string) => cloudSession(id).cloudQrStart())
+  ipcMain.handle('cloud:qrPoll', async (_e, id?: string) => {
+    const result = await cloudSession(id).cloudQrPoll()
+    if (result.state === 'done') afterRelogin('cloud189', id)
     return result
   })
-
-  ipcMain.handle('cloud:logout', () => {
-    cloudLogout()
+  ipcMain.handle('cloud:logout', async (_e, id?: string) => {
+    const session = cloudSession(id)
+    await session.cloudLogout()
     broadcast('cloud:session', { provider: 'cloud189', loggedIn: false })
-    return cloudStatus()
+    return session.cloudStatus()
   })
-
-  ipcMain.handle('cloud:capacity', (_e, familyId?: string) => cloudCapacity(familyId || undefined))
-
-  ipcMain.handle('cloud:families', () => cloudFamilies())
+  ipcMain.handle('cloud:capacity', (_e, familyId?: string, id?: string) =>
+    cloudSession(id).cloudCapacity(familyId || undefined))
+  ipcMain.handle('cloud:families', (_e, id?: string) => cloudSession(id).cloudFamilies())
 
   ipcMain.handle('cloud:cacheStats', () => cacheStats())
 
@@ -544,8 +585,8 @@ export function registerIpc(): void {
   ipcMain.handle('cloud:prefetchCancel', (_e, seriesId: number) => cancelPrefetch(seriesId))
   ipcMain.handle('cloud:prefetchRunning', () => prefetchRunning())
 
-  ipcMain.handle('cloud:browse', async (_e, payload: { folderId?: string; familyId?: string }) => {
-    const entries = await cloudListAll(payload.folderId ?? '-11', payload.familyId || undefined)
+  ipcMain.handle('cloud:browse', async (_e, payload: { folderId?: string; familyId?: string; id?: string }) => {
+    const entries = await cloudSession(payload.id).cloudListAll(payload.folderId ?? '-11', payload.familyId || undefined)
     // 个人云/家庭云是两套目录树，挂载判定必须带上空间归属
     const famKey = payload.familyId || null
     return toBrowseResult(
@@ -553,7 +594,7 @@ export function registerIpc(): void {
       (e) =>
         listLibraries().some(
           (l) =>
-            l.kind === 'cloud189' &&
+            l.kind === 'cloud189' && (l.source_id ?? '') === (payload.id ?? '') &&
             l.cloud_folder_id === e.id &&
             (l.family_id ?? null) === famKey
         )
@@ -562,16 +603,28 @@ export function registerIpc(): void {
 
   ipcMain.handle(
     'cloud:addLibrary',
-    async (_e, payload: { folderId: string; familyId?: string; name: string }) => {
-      const lib = addLibrary(payload.name, `cloud189://${payload.folderId}`, 'cloud189')
+    async (_e, payload: { folderId: string; id?: string; familyId?: string; name: string; layout?: ScanLayout }) => {
+      const source = payload.id ?? ''
+      if (!cloudSession(source).cloudStatus().loggedIn) throw new Error('请先登录天翼云盘')
+      const existing = listLibraries().find((l) => l.kind === 'cloud189' &&
+        (l.source_id ?? '') === source && l.cloud_folder_id === payload.folderId &&
+        (l.family_id ?? '') === (payload.familyId ?? ''))
+      if (existing) throw new Error('该目录已导入，请在已导入资源中管理')
+      const path = `cloud189://${source || 'default'}/${payload.familyId || 'personal'}/${payload.folderId}`
+      const lib = addLibrary(payload.name, path, 'cloud189')
+      setLibrarySource(lib.id, source)
       setLibraryCloudMeta(lib.id, payload.folderId, payload.familyId ?? null)
-      queueRescan(lib.id)
+      firstScan(lib, payload.layout)
       return lib
     }
   )
 
   // 启动时尝试恢复云盘会话（凭据均为本机加密存储）
-  void cloudRestore().catch(() => {})
+  for (const id of accountIds()) {
+    void cloudSession(id).cloudRestore().then(() => {
+      if (cloudSession(id).cloudStatus().loggedIn) broadcast('cloud:session', { provider: 'cloud189', loggedIn: true })
+    }).catch(() => {})
+  }
   cloud115Restore()
 
   // ---------- 115 网盘 ----------
@@ -603,10 +656,12 @@ export function registerIpc(): void {
     )
   })
 
-  ipcMain.handle('cloud115:addLibrary', async (_e, payload: { folderId: string; name: string }) => {
+  ipcMain.handle('cloud115:addLibrary', async (_e, payload: { folderId: string; name: string; layout?: ScanLayout }) => {
+    if (listLibraries().some((l) => l.kind === '115' && l.cloud_folder_id === payload.folderId))
+      throw new Error('该目录已导入，请在已导入资源中管理')
     const lib = addLibrary(payload.name, `cloud115://${payload.folderId}`, '115')
     setLibraryCloudMeta(lib.id, payload.folderId, null)
-    queueRescan(lib.id)
+    firstScan(lib, payload.layout)
     return lib
   })
 }

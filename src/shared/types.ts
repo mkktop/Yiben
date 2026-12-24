@@ -1,6 +1,31 @@
 /** 渲染进程与主进程共享的 API 数据类型 */
 
+export type ScanMode = 'incremental' | 'full'
+export type ScanLayout = 'auto' | 'single' | 'multi'
+export interface ScanOptions {
+  mode?: ScanMode
+  layout?: ScanLayout
+}
+export interface ScanResult {
+  series: number
+  chapters: number
+  added: number
+  removed: number
+  reused: number
+}
+
+export interface CloudAccount extends CloudStatus {
+  id: string
+}
+export interface DavAccount {
+  id: string
+  url: string
+  username: string
+}
 export interface Library {
+  source_id?: string | null
+  scan_layout?: ScanLayout
+  series_count?: number
   id: number
   name: string
   path: string
@@ -17,6 +42,7 @@ export interface DatabaseBackup {
   safety: boolean
 }
 export interface WebDavConfig {
+  layout?: ScanLayout
   name: string
   url: string
   username: string
