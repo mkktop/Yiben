@@ -57,54 +57,60 @@ export function ReaderTools({
   }, [panel, seriesId, allowImages, blocked])
   return (
     <>
-      {!prefs.immersive && !blocked && (
-        <div className="ml-1 flex items-center gap-1 border-l pl-1">
+      <div className="ml-1 flex items-center gap-1 border-l pl-1">
+        <button
+          className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          onClick={() => setPanel('appearance')}
+        >
+          <Eye className="size-3.5" />
+          护眼{allowImages ? '与增强' : ''}
+        </button>
+        {allowImages && (
           <button
             className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            onClick={() => setPanel('appearance')}
+            title="页面全览（G）"
+            onClick={() => setPanel('grid')}
           >
-            <Eye className="size-3.5" />
-            护眼{allowImages ? '与增强' : ''}
+            <Grid2X2 className="size-3.5" />
+            全览
           </button>
-          {allowImages && (
-            <button
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-              onClick={() => setPanel('grid')}
-            >
-              <Grid2X2 className="size-3.5" />
-              全览 <kbd className="rounded border border-border/60 px-1 text-[10px]">G</kbd>
-            </button>
-          )}
-        </div>
-      )}
-      {panel === 'appearance' && createPortal(
-        <Dialog title={allowImages ? '护眼与图像增强' : '护眼设置'} onClose={() => setPanel('none')}>
-          <div className="p-5">
-            <ReaderAppearance
-              allowImages={allowImages}
-              showShortcut
-              prefs={prefs}
-              onChange={(value) => patchReaderPrefs(seriesId, value)}
+        )}
+      </div>
+      {panel === 'appearance' &&
+        createPortal(
+          <Dialog
+            title={allowImages ? '护眼与图像增强' : '护眼设置'}
+            onClose={() => setPanel('none')}
+          >
+            <div className="p-5">
+              <ReaderAppearance
+                allowImages={allowImages}
+                showShortcut
+                prefs={prefs}
+                onChange={(value) => patchReaderPrefs(seriesId, value)}
+              />
+            </div>
+          </Dialog>,
+          document.body
+        )}
+      {panel === 'grid' &&
+        createPortal(
+          <Dialog
+            title={`页面全览 · ${prefs.pageCount || '页数未知'}`}
+            onClose={() => setPanel('none')}
+            className="max-w-4xl"
+          >
+            <ThumbnailGrid
+              chapterId={chapterId}
+              count={prefs.pageCount}
+              jump={(page) => {
+                onJump(page)
+                setPanel('none')
+              }}
             />
-          </div>
-        </Dialog>, document.body
-      )}
-      {panel === 'grid' && createPortal(
-        <Dialog
-          title={`页面全览 · ${prefs.pageCount || '页数未知'}`}
-          onClose={() => setPanel('none')}
-          className="max-w-4xl"
-        >
-          <ThumbnailGrid
-            chapterId={chapterId}
-            count={prefs.pageCount}
-            jump={(page) => {
-              onJump(page)
-              setPanel('none')
-            }}
-          />
-        </Dialog>, document.body
-      )}
+          </Dialog>,
+          document.body
+        )}
     </>
   )
 }

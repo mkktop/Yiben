@@ -12,7 +12,10 @@ import {
   Minimize,
   RotateCw,
   Sheet,
-  X,
+  List,
+  Ellipsis,
+  GalleryHorizontal,
+  Maximize2,
   type LucideIcon
 } from 'lucide-react'
 import { useReaderStore, spreadPages, patchReaderPrefs, type ReaderMode } from '@/stores/reader'
@@ -22,6 +25,12 @@ import { WindowControls } from '@/components/layout/WindowControls'
 import { KeyboardHelp } from './KeyboardHelp'
 import type { ReaderHint } from './ReaderPage'
 
+import { useModalFocus } from '@/lib/modalFocus'
+import { ReaderSidebar } from './ReaderSidebar'
+import type { ZoomRef } from './ImageViewer'
+
+export type ReaderPanel = 'none' | 'help' | 'bookmarks' | 'chapters' | 'more'
+
 interface NeighborChapter {
   id: number
   title: string
@@ -30,6 +39,8 @@ interface NeighborChapter {
 }
 
 export interface ReaderChromeProps {
+  zoomRef: ZoomRef
+  onChapter: (id: number) => void
   tools: ReactNode
   /** 页码指示/跳页的归属话：条漫跨话软切换后是拼接话 id（路由话 id 不变） */
   positionChapterId: number
@@ -45,7 +56,12 @@ export interface ReaderChromeProps {
   /** 直接跳前后话（顶栏按钮用） */
   onNextChapter: () => void
   onPrevChapter: () => void
-  neighbors: { index: number; total: number; prev: NeighborChapter | null; next: NeighborChapter | null } | null
+  neighbors: {
+    index: number
+    total: number
+    prev: NeighborChapter | null
+    next: NeighborChapter | null
+  } | null
   bookmarks: BookmarkInfo[]
   isBookmarked: boolean
   onToggleBookmark: () => void
@@ -59,8 +75,8 @@ export interface ReaderChromeProps {
   hint: ReaderHint | null
   onHintClose: () => void
   /** 浮层面板（快捷键与按钮共用同一状态，由 ReaderPage 持有） */
-  panel: 'none' | 'bookmarks' | 'help'
-  onPanelChange: (p: 'none' | 'bookmarks' | 'help') => void
+  panel: ReaderPanel
+  onPanelChange: (p: ReaderPanel) => void
 }
 
 const MODES: Array<{ key: ReaderMode; label: string; icon: LucideIcon }> = [
@@ -76,6 +92,8 @@ const MODES: Array<{ key: ReaderMode; label: string; icon: LucideIcon }> = [
  */
 export const ReaderChrome = memo(function ReaderChrome({
   tools,
+  zoomRef,
+  onChapter,
   positionChapterId,
   seriesId,
   seriesTitle,
@@ -109,178 +127,165 @@ export const ReaderChrome = memo(function ReaderChrome({
   const showThumbs = useReaderStore((s) => s.showThumbs)
   const toggleThumbs = useReaderStore((s) => s.toggleThumbs)
 
+  const paged = canThumbnail && mode !== 'webtoon'
+  const close = () => onPanelChange('none')
+  const fitName = fit === 'width' ? '适宽' : fit === 'height' ? '适高' : '原始'
   return (
     <>
-      {/* 顶栏：悬浮毛玻璃条，m-3 距边缘 */}
-      <div
-        className={cn(
-          'absolute inset-x-3 top-3 z-20 flex h-12 items-center gap-1.5 overflow-hidden rounded-xl border border-border/50 bg-background/80 pl-3 text-foreground shadow-lg backdrop-blur-md transition-opacity duration-300 [-webkit-app-region:drag]',
-          immersive ? 'pointer-events-none opacity-0' : 'opacity-100'
-        )}
-      >
-        <button
-          onClick={onBack}
-          className="grid size-8 place-items-center rounded-full text-foreground/80 transition-colors [-webkit-app-region:no-drag] hover:bg-accent hover:text-foreground"
-          title="返回 (Esc)"
-        >
-          <ArrowLeft className="size-4" />
-        </button>
-        {/* 跨话导航：直接跳前后话，与翻页无关 */}
-        <button
-          onClick={onPrevChapter}
-          disabled={!neighbors?.prev}
-          className="grid size-8 place-items-center rounded-full text-foreground/80 transition-colors [-webkit-app-region:no-drag] hover:bg-accent hover:text-foreground disabled:opacity-25"
-          title={neighbors?.prev ? `上一话：${neighbors.prev.title}` : '没有上一话'}
-        >
-          <ChevronLeft className="size-4" />
-        </button>
-        <button
-          onClick={onNextChapter}
-          disabled={!neighbors?.next}
-          className="grid size-8 place-items-center rounded-full text-foreground/80 transition-colors [-webkit-app-region:no-drag] hover:bg-accent hover:text-foreground disabled:opacity-25"
-          title={neighbors?.next ? `下一话：${neighbors.next.title}` : '没有下一话'}
-        >
-          <ChevronRight className="size-4" />
-        </button>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">
-            {seriesTitle}
-            <span className="mx-2 text-muted-foreground/40">/</span>
-            <span className="text-muted-foreground">{chapterTitle}</span>
-          </p>
+      <div data-reader-controls className={cn(immersive && 'invisible pointer-events-none')}>
+        <div className="absolute inset-x-0 top-0 z-20 flex h-[52px] items-center gap-1 border-b border-border/60 bg-background pl-3 text-foreground [-webkit-app-region:drag]">
+          <button
+            onClick={onBack}
+            className="grid size-8 place-items-center rounded-full text-foreground/80 transition-colors [-webkit-app-region:no-drag] hover:bg-accent hover:text-foreground"
+            title="返回 (Esc)"
+          >
+            <ArrowLeft className="size-4" />
+          </button>
+          {seriesId > 0 && (
+            <button
+              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm hover:bg-accent [-webkit-app-region:no-drag]"
+              title="章节目录"
+              onClick={() => onPanelChange('chapters')}
+            >
+              <List className="size-4" />
+              目录
+            </button>
+          )}
+          {/* 跨话导航：直接跳前后话，与翻页无关 */}
+          <button
+            onClick={onPrevChapter}
+            disabled={!neighbors?.prev}
+            className="grid size-8 place-items-center rounded-full text-foreground/80 transition-colors [-webkit-app-region:no-drag] hover:bg-accent hover:text-foreground disabled:opacity-25"
+            title={neighbors?.prev ? `上一话：${neighbors.prev.title}` : '没有上一话'}
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+          <button
+            onClick={onNextChapter}
+            disabled={!neighbors?.next}
+            className="grid size-8 place-items-center rounded-full text-foreground/80 transition-colors [-webkit-app-region:no-drag] hover:bg-accent hover:text-foreground disabled:opacity-25"
+            title={neighbors?.next ? `下一话：${neighbors.next.title}` : '没有下一话'}
+          >
+            <ChevronRight className="size-4" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium">
+              {seriesTitle}
+              <span className="mx-2 text-muted-foreground/40">/</span>
+              <span className="text-muted-foreground">{chapterTitle}</span>
+            </p>
+          </div>
+          <IconBtn
+            title={`书签：当前页${isBookmarked ? '已加' : '未加'}（B）`}
+            active={isBookmarked}
+            onClick={onToggleBookmark}
+          >
+            <Bookmark className={cn(isBookmarked && 'fill-current')} />
+          </IconBtn>
+          <IconBtn
+            title={`书签列表（${bookmarks.length}）`}
+            active={panel === 'bookmarks'}
+            onClick={() => onPanelChange(panel === 'bookmarks' ? 'none' : 'bookmarks')}
+          >
+            <BookmarksGlyph />
+          </IconBtn>
+
+          {paged && (
+            <IconBtn title="更多阅读设置" onClick={() => onPanelChange('more')}>
+              <Ellipsis />
+            </IconBtn>
+          )}
+          <IconBtn title="快捷键（?）" onClick={() => onPanelChange('help')}>
+            <Keyboard />
+          </IconBtn>
+          <IconBtn title={isFullscreen ? '退出全屏' : '全屏（F）'} onClick={toggleFullscreen}>
+            {isFullscreen ? <Minimize /> : <Maximize />}
+          </IconBtn>
+          <WindowControls />
         </div>
-        <PageJumpChip chapterId={positionChapterId} onJump={onJump} continuous={!canThumbnail} />
-        <div className="mx-1 h-5 w-px bg-border/60" />
-        <IconBtn
-          title={`书签：当前页${isBookmarked ? '已加' : '未加'}（B）`}
-          active={isBookmarked}
-          onClick={onToggleBookmark}
-        >
-          <Bookmark className={cn(isBookmarked && 'fill-current')} />
-        </IconBtn>
-        <IconBtn
-          title={`书签列表（${bookmarks.length}）`}
-          active={panel === 'bookmarks'}
-          onClick={() => onPanelChange(panel === 'bookmarks' ? 'none' : 'bookmarks')}
-        >
-          <BookmarksGlyph />
-        </IconBtn>
-        {canThumbnail && (
-          <IconBtn
-            title={`方向：${rtl ? '日漫（从右往左）' : '西漫（从左往右）'}（D 切换）`}
-            onClick={() => patchReaderPrefs(seriesId, { rtl: !rtl })}
-          >
+
+        <div className="absolute inset-x-0 bottom-0 z-20 flex h-[60px] items-center gap-1 border-t border-border/60 bg-background px-4 text-foreground">
+          {canThumbnail ? (
+            <>
+              {MODES.map((m) => (
+                <button
+                  key={m.key}
+                  onClick={() => onModeChange(m.key)}
+                  title={`${m.label}模式（M 循环切换）`}
+                  aria-pressed={mode === m.key}
+                  className={cn(
+                    'flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs transition-colors',
+                    mode === m.key
+                      ? 'bg-primary font-medium text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  )}
+                >
+                  <m.icon className="size-3.5" />
+                  {m.label}
+                </button>
+              ))}
+            </>
+          ) : (
+            <span className="px-3 py-2 text-xs text-muted-foreground">PDF · 连续阅读</span>
+          )}
+
+          {tools}
+          <PageJumpChip chapterId={positionChapterId} onJump={onJump} continuous={!canThumbnail} />
+          {canThumbnail && (
+            <>
+              <IconBtn title="缩略图（T）" active={showThumbs} onClick={toggleThumbs}>
+                <GalleryHorizontal />
+              </IconBtn>
+              <ZoomControls zoomRef={zoomRef} />
+            </>
+          )}
+        </div>
+        {showThumbs && canThumbnail && (
+          <ThumbStrip chapterId={positionChapterId} bookmarks={bookmarks} onJump={onJump} />
+        )}
+      </div>
+      {(panel === 'chapters' || panel === 'bookmarks') && (
+        <ReaderSidebar
+          {...{ seriesId, positionChapterId, bookmarks, onJump, onChapter, panel, onPanelChange }}
+        />
+      )}
+      {panel === 'more' && (
+        <More onClose={close}>
+          <button title="方向（D）" onClick={() => patchReaderPrefs(seriesId, { rtl: !rtl })}>
             <ArrowRightToLine className={cn(rtl && 'scale-x-[-1]')} />
-          </IconBtn>
-        )}
-        {mode === 'double' && canThumbnail && (
-          <IconBtn
-            title={`跨页配对（C）：${spreadOffset === 1 ? '第 1 页单独' : '从第 1 页起两两配对'}`}
-            active={spreadOffset === 1}
-            onClick={onToggleSpreadOffset}
-          >
-            <SpreadGlyph />
-          </IconBtn>
-        )}
-        {canThumbnail && (
-          <IconBtn
-            title={`适配：${fit === 'width' ? '适宽' : fit === 'height' ? '适高' : '原始'}（S 切换）`}
+            翻页方向<span>{rtl ? '从右往左' : '从左往右'}</span>
+          </button>
+          <button
+            title="适配（S）"
             onClick={() =>
               patchReaderPrefs(seriesId, {
                 fit: fit === 'width' ? 'height' : fit === 'height' ? 'original' : 'width'
               })
             }
           >
-            <span className="text-[11px] font-semibold">
-              {fit === 'width' ? '宽' : fit === 'height' ? '高' : '原'}
-            </span>
-          </IconBtn>
-        )}
-        {canThumbnail && (
-          <IconBtn
+            <Maximize2 />
+            页面适配<span>{fitName}</span>
+          </button>
+          <button
             title="旋转（R）"
-            onClick={() => patchReaderPrefs(seriesId, { rotate: ((rotate + 90) % 360) as number })}
+            onClick={() => patchReaderPrefs(seriesId, { rotate: (rotate + 90) % 360 })}
           >
             <RotateCw />
-          </IconBtn>
-        )}
-        {canThumbnail && (
-          <IconBtn title="缩略图（T）" active={showThumbs} onClick={toggleThumbs}>
-            <Sheet />
-          </IconBtn>
-        )}
-        <IconBtn title="快捷键（?）" active={panel === 'help'} onClick={() => onPanelChange(panel === 'help' ? 'none' : 'help')}>
-          <Keyboard />
-        </IconBtn>
-        <IconBtn title={isFullscreen ? '退出全屏' : '全屏（F）'} onClick={toggleFullscreen}>
-          {isFullscreen ? <Minimize /> : <Maximize />}
-        </IconBtn>
-        <WindowControls />
-      </div>
-
-      {/* 阅读模式与护眼、全览共用底栏，显示缩略图时让出底部空间。 */}
-      <div className={cn(
-        'absolute left-3 z-20 flex items-center gap-1 rounded-xl border border-border/50 bg-background/90 p-1 text-foreground shadow-lg backdrop-blur-md transition-opacity duration-300',
-        showThumbs && canThumbnail ? 'bottom-33' : 'bottom-3',
-        immersive && 'pointer-events-none opacity-0'
-      )}>
-        {canThumbnail ? <>
-          {MODES.map((m) => (
-            <button
-              key={m.key}
-              onClick={() => onModeChange(m.key)}
-              title={`${m.label}模式（M 循环切换）`}
-              aria-pressed={mode === m.key}
-              className={cn(
-                'flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs transition-colors',
-                mode === m.key
-                  ? 'bg-primary font-medium text-primary-foreground shadow-sm'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-              )}
-            >
-              <m.icon className="size-3.5" />
-              {m.label}
+            顺时针旋转<span>{rotate}°</span>
+          </button>
+          {mode === 'double' && (
+            <button title="跨页配对（C）" onClick={onToggleSpreadOffset}>
+              <SpreadGlyph />
+              跨页配对<span>{spreadOffset === 1 ? '第 3 页起' : '第 2 页起'}</span>
             </button>
-          ))}
-        </> : <span className="px-3 py-2 text-xs text-muted-foreground">PDF · 连续阅读</span>}
-        {tools}
-      </div>
-
-      {/* 底部进度条 + 缩略图条（均自订阅 page/pageCount）；末屏不插卡片，翻页/点击直接跨话 */}
-      <ProgressStrip />
-      {showThumbs && canThumbnail && (
-        <ThumbStrip chapterId={positionChapterId} bookmarks={bookmarks} onJump={onJump} />
-      )}
-
-      {/* 书签列表面板 */}
-      {panel === 'bookmarks' && (
-        <Panel title={`书签（${bookmarks.length}）`} onClose={() => onPanelChange('none')}>
-          {bookmarks.length === 0 ? (
-            <p className="px-3 py-8 text-center text-xs text-muted-foreground">
-              还没有书签。阅读时按 B 收藏当前页。
-            </p>
-          ) : (
-            bookmarks.map((b) => (
-              <button
-                key={`${b.chapter_id}-${b.page}`}
-                onClick={() => {
-                  onPanelChange('none')
-                  onJump(b.chapter_id, b.page)
-                }}
-                className="flex w-full items-center gap-3 border-b border-border/60 px-4 py-2.5 text-left text-sm last:border-0 hover:bg-accent"
-              >
-                <span className="min-w-0 flex-1 truncate">{b.chapter_title}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">第 {b.page + 1} 页</span>
-              </button>
-            ))
           )}
-        </Panel>
+        </More>
       )}
-
       {/* 提示浮层：进入阅读器时的方向提示 / 跨页配对操作反馈 */}
-      {hint && (
+      {hint && !immersive && panel === 'none' && (paged || hint.kind !== 'direction') && (
         <div
-          className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center"
+          className="pointer-events-none absolute inset-x-0 z-30 flex justify-center"
+          style={{ bottom: showThumbs && canThumbnail ? 184 : 76 }}
           onClick={onHintClose}
         >
           {hint.kind === 'direction' ? (
@@ -324,26 +329,72 @@ function PageJumpChip({
   const lo = Math.min(...spread) + 1
   const hi = Math.max(...spread) + 1
   const display =
-    continuous || mode !== 'double' || lo === hi ? `${page + 1} / ${pageCount}` : `${lo}-${hi} / ${pageCount}`
-  return <PageJump display={display} page={page} onJump={(page0) => onJump(chapterId, page0)} />
+    continuous || mode !== 'double' || lo === hi
+      ? `${page + 1} / ${pageCount}`
+      : `${lo}-${hi} / ${pageCount}`
+  const current = !continuous && mode === 'double' ? hi : page + 1
+  return (
+    <>
+      <input
+        type="range"
+        aria-label="阅读进度"
+        className="mx-4 min-w-8 flex-1 cursor-pointer accent-primary"
+        min={1}
+        max={Math.max(1, pageCount)}
+        value={current}
+        aria-valuetext={display}
+        onKeyDown={(e) => {
+          if (continuous || mode !== 'double' || lo === hi) return
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+            e.preventDefault()
+            onJump(chapterId, Math.max(0, lo - 2))
+          }
+        }}
+        disabled={pageCount <= 1}
+        onChange={(e) => onJump(chapterId, e.target.valueAsNumber - 1)}
+        onPointerUp={(e) => e.currentTarget.blur()}
+      />
+      <PageJump display={display} page={page} onJump={(page0) => onJump(chapterId, page0)} />
+    </>
+  )
 }
 
-/** 底部进度条（自订阅） */
-function ProgressStrip() {
-  const immersive = useReaderStore((s) => s.immersive)
-  const page = useReaderStore((s) => s.page)
-  const pageCount = useReaderStore((s) => s.pageCount)
+function More({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const modal = useModalFocus(onClose)
   return (
     <div
-      className={cn(
-        'absolute inset-x-0 bottom-0 z-10 h-1 bg-white/10 transition-opacity',
-        immersive ? 'opacity-0' : 'opacity-100'
-      )}
+      className="absolute inset-0 z-40"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
     >
       <div
-        className="h-full bg-primary transition-all"
-        style={{ width: `${pageCount > 1 ? (page / (pageCount - 1)) * 100 : 100}%` }}
-      />
+        {...modal}
+        role="dialog"
+        aria-modal="true"
+        aria-label="更多阅读设置"
+        className="absolute right-44 top-12 w-60 rounded-xl border border-border bg-background p-1.5 text-sm text-foreground shadow-xl [&_button]:flex [&_button]:w-full [&_button]:items-center [&_button]:gap-2 [&_button]:rounded-lg [&_button]:px-3 [&_button]:py-2.5 [&_button:hover]:bg-accent [&_span]:ml-auto [&_span]:text-xs [&_span]:text-muted-foreground [&_svg]:size-4"
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function ZoomControls({ zoomRef }: { zoomRef: ZoomRef }) {
+  const zoom = useReaderStore((s) => s.zoom)
+  return (
+    <div className="ml-1 flex items-center border-l border-border pl-1">
+      <IconBtn title="缩小" onClick={() => zoomRef.current?.(zoom - 0.1)}>
+        −
+      </IconBtn>
+      <span className="w-12 text-center text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
+      <IconBtn title="放大" onClick={() => zoomRef.current?.(zoom + 0.1)}>
+        ＋
+      </IconBtn>
+      <IconBtn title="重置缩放" onClick={() => zoomRef.current?.(1)}>
+        ⟲
+      </IconBtn>
     </div>
   )
 }
@@ -358,22 +409,21 @@ const ThumbStrip = memo(function ThumbStrip({
   bookmarks: BookmarkInfo[]
   onJump: (chapterId: number, page0: number) => void
 }) {
-  const immersive = useReaderStore((s) => s.immersive)
   const page = useReaderStore((s) => s.page)
   const pageCount = useReaderStore((s) => s.pageCount)
+  const selected = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    selected.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [chapterId, page, pageCount])
   return (
-    <div
-      className={cn(
-        'absolute inset-x-3 bottom-3 z-20 flex h-28 items-center gap-2 overflow-x-auto rounded-xl border border-border/50 bg-background/80 px-3 shadow-lg backdrop-blur-md transition-opacity',
-        immersive ? 'pointer-events-none opacity-0' : 'opacity-100'
-      )}
-    >
+    <div className="absolute inset-x-0 bottom-[60px] z-20 flex h-[108px] items-center gap-2 overflow-x-auto border-t border-border/50 bg-background px-4">
       {Array.from({ length: pageCount }, (_, p) => (
         <button
           key={p}
+          ref={p === page ? selected : null}
           onClick={() => onJump(chapterId, p)}
           className={cn(
-            'relative h-20 shrink-0 overflow-hidden rounded-lg border-2 transition-all',
+            'relative h-20 min-w-12 shrink-0 overflow-hidden rounded-lg border-2 transition-all',
             p === page ? 'border-primary' : 'border-transparent opacity-60 hover:opacity-100'
           )}
           title={`第 ${p + 1} 页`}
@@ -411,7 +461,7 @@ function BookmarksGlyph(): ReactNode {
   )
 }
 
-/** 顶栏页码：点击变成输入框回车跳页 */
+/** 底栏页码：点击变成输入框回车跳页 */
 function PageJump({
   display,
   page,
@@ -471,23 +521,6 @@ function PageJump({
       }}
       className="w-16 shrink-0 rounded-md border border-border/60 bg-muted/60 px-1.5 py-1 text-center text-xs tabular-nums text-foreground outline-none [-webkit-app-region:no-drag]"
     />
-  )
-}
-
-function Panel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  return (
-    <div className="animate-scale-in absolute right-3 top-[4.5rem] z-30 w-80 max-w-[calc(100vw-1.5rem)] origin-top-right overflow-hidden rounded-2xl border border-border/50 bg-background/80 shadow-lg backdrop-blur-md">
-      <div className="flex items-center justify-between border-b border-border/60 px-4 py-2.5">
-        <h3 className="text-sm font-semibold">{title}</h3>
-        <button
-          onClick={onClose}
-          className="grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <X className="size-4" />
-        </button>
-      </div>
-      <div className="max-h-96 overflow-y-auto">{children}</div>
-    </div>
   )
 }
 

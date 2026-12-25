@@ -1,10 +1,14 @@
+import { pageLayout } from './pageLayout'
 import { Fragment, memo, useLayoutEffect, useCallback, useEffect, useRef, useState } from 'react'
 import { RotateCw } from 'lucide-react'
 import { pageUrl } from '@shared/types'
 import { spreadPages, useReaderStore } from '@/stores/reader'
 import { useCurrentPageObserver } from './useCurrentPageObserver'
 
+export type ZoomRef = React.MutableRefObject<((next: number) => void) | null>
 interface ImageViewerProps {
+  zoomRef: ZoomRef
+  onCenter?: () => void
   chapterId: number
   /** 缩放按系列持久化需要 */
   seriesId: number
@@ -23,7 +27,9 @@ interface ImageViewerProps {
 
 /** 失败重试间隔：1s → 4s（指数退避），共 2 次后转手动重试 */
 const RETRY_DELAYS = [1000, 4000]
-function readerPageUrl(chapterId: number, index: number): string { return pageUrl(chapterId, index, useReaderStore.getState()) }
+function readerPageUrl(chapterId: number, index: number): string {
+  return pageUrl(chapterId, index, useReaderStore.getState())
+}
 function useEnhancement(): void {
   useReaderStore((state) => state.enhance)
   useReaderStore((state) => state.sharpness)
@@ -90,7 +96,9 @@ function PageImage({
     return (
       <div
         className="grid place-items-center gap-2 bg-white/5 text-white/70"
-        style={{ aspectRatio: '2 / 3', ...style }}
+        style={
+          style?.transform ? { width: '100%', height: '100%' } : { aspectRatio: '2 / 3', ...style }
+        }
       >
         <RotateCw className="size-6" />
         <button
@@ -114,7 +122,9 @@ function PageImage({
       alt={alt}
       draggable={false}
       loading={eager ? 'eager' : 'lazy'}
-      onLoad={(e) => naturalRef.current?.(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+      onLoad={(e) =>
+        naturalRef.current?.(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)
+      }
       onError={() => {
         if (attempt < RETRY_DELAYS.length) {
           window.setTimeout(() => setAttempt((a) => a + 1), RETRY_DELAYS[attempt])
@@ -132,6 +142,8 @@ function PageImage({
 export const ImageViewer = memo(function ImageViewer({
   chapterId,
   seriesId,
+  zoomRef,
+  onCenter,
   onNext,
   onPrev
 }: ImageViewerProps) {
@@ -148,7 +160,6 @@ export const ImageViewer = memo(function ImageViewer({
   const zoom = useReaderStore((s) => s.zoom)
   const next = useReaderStore((s) => s.next)
   const prev = useReaderStore((s) => s.prev)
-  const setPage = useReaderStore((s) => s.setPage)
   const containerRef = useRef<HTMLDivElement>(null)
 
   /** 缩放锚点：ux/uy 是锚点在跨页布局坐标里的位置（连 m-auto 居中的边距一起
@@ -156,14 +167,26 @@ export const ImageViewer = memo(function ImageViewer({
   const zoomAnchorRef = useRef<{ ux: number; uy: number; cx: number; cy: number } | null>(null)
   const pairRef = useRef<HTMLDivElement | null>(null)
   const prevZoomRef = useRef(zoom)
-  const layoutSizedRef = useRef(false)
+  const [viewport, setViewport] = useState({ width: 1, height: 1 })
+  const [dimensions, setDimensions] = useState<Record<number, { width: number; height: number }>>(
+    {}
+  )
+  useLayoutEffect(() => {
+    const container = containerRef.current!
+    const update = () =>
+      setViewport({ width: container.clientWidth, height: container.clientHeight })
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [])
 
   const applyZoom = useCallback(
     (next: number, cxIn?: number, cyIn?: number) => {
       const el = containerRef.current
       const pair = pairRef.current
       zoomAnchorRef.current = null
-      if (el && pair && layoutSizedRef.current) {
+      if (el && pair) {
         const cx = cxIn ?? el.clientWidth / 2
         const cy = cyIn ?? el.clientHeight / 2
         const pr = pair.getBoundingClientRect()
@@ -184,9 +207,15 @@ export const ImageViewer = memo(function ImageViewer({
     [seriesId]
   )
 
+  useLayoutEffect(() => {
+    zoomRef.current = applyZoom
+    return () => {
+      zoomRef.current = null
+    }
+  }, [applyZoom, zoomRef])
+
   // 缩放后（DOM 已更新、上屏前）按锚点补偿滚动：内容按 k=新/旧 缩放，
-  // 把锚点处的内容点留在锚点屏幕位置。仅布局级缩放路径有锚
-  // （原始尺寸适配走 transform，维持原行为）
+  // 把锚点处的内容点留在锚点屏幕位置。三种适配方式共用布局锚点。
   useLayoutEffect(() => {
     const el = containerRef.current
     const a = zoomAnchorRef.current
@@ -265,33 +294,18 @@ export const ImageViewer = memo(function ImageViewer({
 
   const pagesToShow =
     mode === 'double' ? spreadPages(page, pageCount, rtl, widePages, spreadOffset) : [page]
-  const isDouble = pagesToShow.length > 1
-
-  // 双页两张图是一个整体：中缝无缝、缩放也不拆开。缩放统一放在包裹层按布局
-  // 尺寸撑开（适高按高度、适宽按宽度；单页 width/height 适配同走这条路），
-  // per-image transform 会绕各自中心放大——双页裂缝、且滚动区不含左/上溢出；
-  // 只有单页「原始尺寸」保留 transform 缩放
-  const layoutSized = isDouble || fit !== 'original'
-  layoutSizedRef.current = layoutSized
-
-  const fitImgStyle: React.CSSProperties = {
-    transform: `rotate(${rotate}deg)`,
-    transition: 'transform 120ms ease-out',
-    flexShrink: 0,
-    ...(fit === 'height'
-      ? { height: '100%', width: 'auto' }
-      : { width: isDouble ? '50%' : '100%', height: 'auto' })
-  }
-  const fitStyle: React.CSSProperties =
-    fit === 'height' ? { height: `${zoom * 100}%` } : { width: `${zoom * 100}%` }
-
-  const originalImgStyle: React.CSSProperties = {
-    transform: `rotate(${rotate}deg) scale(${zoom})`,
-    transition: 'transform 120ms ease-out',
-    maxHeight: '100%',
-    maxWidth: '100%',
-    objectFit: 'contain' as const
-  }
+  const layout = pageLayout(
+    pagesToShow.map((p) => dimensions[p] ?? { width: 2, height: 3 }),
+    viewport,
+    fit,
+    rotate,
+    zoom
+  )
+  // 按页翻动后回到新页顶部，适宽和放大后也不会沿用上一页的滚动量。
+  const firstPage = Math.min(...pagesToShow)
+  useLayoutEffect(() => {
+    containerRef.current?.scrollTo(0, 0)
+  }, [firstPage, rotate, fit])
 
   return (
     <div
@@ -313,70 +327,39 @@ export const ImageViewer = memo(function ImageViewer({
         const back = rtl ? x > 0.66 : x < 0.33
         if (forward) (onNext ?? next)()
         else if (back) (onPrev ?? prev)()
+        else onCenter?.()
       }}
     >
-      {/* 居中交给 m-auto：内容小于视口时居中；大于视口时 auto 边距归零、靠齐
-          起点，四个方向的溢出都落在滚动范围内（items/justify-center 会把左/上
-          溢出留在滚不到的位置——拖动范围缩水、显示不全的根因）。
-          shrink-0 禁止 flex 收缩，否则放大超过视口后被压回、Zoom 失效 */}
-      {layoutSized ? (
-        <div ref={pairRef} className="m-auto flex shrink-0 items-center" style={fitStyle}>
-          {pagesToShow.map((p) => (
-            <PageImage
-              key={p}
-              src={readerPageUrl(chapterId, p)}
-              alt={`第 ${p + 1} 页`}
-              eager
-              style={fitImgStyle}
-              className="select-none"
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="flex h-full w-full items-center justify-center">
-          <PageImage
-            key={pagesToShow[0]}
-            src={readerPageUrl(chapterId, pagesToShow[0])}
-            alt={`第 ${pagesToShow[0] + 1} 页`}
-            eager
-            style={originalImgStyle}
-            className="select-none"
-          />
-        </div>
-      )}
-
-      {/* 悬浮缩放控制（右下，避开顶栏） */}
-      <div className="absolute bottom-10 right-4 flex gap-1 rounded-lg bg-black/60 p-1 backdrop-blur">
-        <ZoomBtn label="−" onClick={() => applyZoom(zoom - 0.1)} />
-        <span className="grid w-12 place-items-center text-xs text-white/90">
-          {Math.round(zoom * 100)}%
-        </span>
-        <ZoomBtn label="＋" onClick={() => applyZoom(zoom + 0.1)} />
-        <ZoomBtn
-          label="⟲"
-          onClick={() => {
-            setPage(page)
-            applyZoom(1)
-          }}
-        />
+      <div ref={pairRef} className="m-auto flex shrink-0 items-center" data-page-spread>
+        {pagesToShow.map((p, index) => {
+          const { width, height, imageWidth, imageHeight } = layout[index]
+          return (
+            <div key={p} className="relative shrink-0 overflow-hidden" style={{ width, height }}>
+              <PageImage
+                src={readerPageUrl(chapterId, p)}
+                alt={`第 ${p + 1} 页`}
+                eager
+                onNatural={(w, h) =>
+                  setDimensions((old) =>
+                    old[p]?.width === w && old[p]?.height === h
+                      ? old
+                      : { ...old, [p]: { width: w, height: h } }
+                  )
+                }
+                className="absolute top-1/2 left-1/2 max-w-none select-none"
+                style={{
+                  width: imageWidth,
+                  height: imageHeight,
+                  transform: `translate(-50%, -50%) rotate(${rotate}deg)`
+                }}
+              />
+            </div>
+          )
+        })}
       </div>
     </div>
   )
 })
-
-function ZoomBtn({ label, onClick }: { label: string; onClick: () => void }) {
-  return (
-    <button
-      onClick={(e) => {
-        e.stopPropagation()
-        onClick()
-      }}
-      className="grid size-7 place-items-center rounded text-white/90 hover:bg-white/10"
-    >
-      {label}
-    </button>
-  )
-}
 
 /** 条漫条带里一话的占位信息（拼接话从其前一话的末尾起算全局页号） */
 interface StripChapter {
@@ -406,6 +389,7 @@ interface StripPos {
 export const WebtoonViewer = memo(function WebtoonViewer({
   chapterId,
   seriesId,
+  zoomRef,
   initialPage = 0,
   onPosition = () => {},
   onNext,
@@ -465,6 +449,12 @@ export const WebtoonViewer = memo(function WebtoonViewer({
   }
   const zoomToRef = useRef(zoomTo)
   zoomToRef.current = zoomTo
+  useLayoutEffect(() => {
+    zoomRef.current = (next) => zoomToRef.current(next)
+    return () => {
+      zoomRef.current = null
+    }
+  }, [zoomRef])
 
   // 缩放后（DOM 已更新、上屏前）把锚点拉回视口中心：
   // y 用「元素内相对位置」换算——下方未加载的懒加载图高度为 0 不随缩放变，
@@ -518,7 +508,10 @@ export const WebtoonViewer = memo(function WebtoonViewer({
         }
         setExtras((list) => {
           if (list.some((c) => c.id === nx.id)) return list // 重复触发防御
-          return [...list, { id: nx.id, title: nx.title, pageCount: nx.page_count, start: nextStart }]
+          return [
+            ...list,
+            { id: nx.id, title: nx.title, pageCount: nx.page_count, start: nextStart }
+          ]
         })
         noMoreRef.current = false
       })
@@ -618,7 +611,7 @@ export const WebtoonViewer = memo(function WebtoonViewer({
       atBottom.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 4
     }
     const onWheel = (e: WheelEvent): void => {
-      if (e.ctrlKey) {
+      if (e.ctrlKey || e.metaKey) {
         // Ctrl+滚轮缩放（触控板双指捏合也以 ctrlKey wheel 派发），光标锚定；
         // 必须 preventDefault，否则 Electron 窗口会做整页缩放
         e.preventDefault()
@@ -658,73 +651,63 @@ export const WebtoonViewer = memo(function WebtoonViewer({
           className="mx-auto"
           style={{ width: `calc(min(100%, 768px) * ${zoom})`, maxWidth: 'none' }}
         >
-        {Array.from({ length: baseCount }, (_, p) => {
-          const dims = dimsRef.current.get(p)
-          const recycled = curGlobal - p > RECYCLE_BEHIND && dims !== undefined
-          return (
-            // 占位高度：懒加载图高度为 0，没有保底高度时恢复定位/缩放锚点全部失真；
-            // 图片加载后真实高度大于占位自然撑开，条漫页通常远高于此值
-            <div key={p} data-page={p} style={{ minHeight: '50vh' }}>
-              {recycled && dims ? (
-                <div className="w-full" style={{ aspectRatio: `${dims.w} / ${dims.h}` }} />
-              ) : (
-                <PageImage
-                  src={readerPageUrl(chapterId, p)}
-                  alt={`第 ${p + 1} 页`}
-                  eager={p >= initialPage - 6 && p <= initialPage + 2}
-                  className="block w-full"
-                  style={dims ? { aspectRatio: `${dims.w} / ${dims.h}` } : undefined}
-                  onNatural={(w, h) => {
-                    if (w > 0 && h > 0) dimsRef.current.set(p, { w, h })
-                  }}
-                />
-              )}
-            </div>
-          )
-        })}
-        {extras.map((c) => (
-          <Fragment key={c.id}>
-            <div className="my-8 flex items-center gap-3 px-8 text-xs text-white/40">
-              <span className="h-px flex-1 bg-white/10" />
-              下一话 · {c.title}
-              <span className="h-px flex-1 bg-white/10" />
-            </div>
-            {Array.from({ length: c.pageCount }, (_, j) => {
-              const g = c.start + j
-              const dims = dimsRef.current.get(g)
-              const recycled = curGlobal - g > RECYCLE_BEHIND && dims !== undefined
-              return (
-                // data-page 挂在包装层：占位/重试/回收的任何形态下观察者都追得到这一页
-                <div key={`${c.id}-${j}`} data-page={g} style={{ minHeight: '50vh' }}>
-                  {recycled && dims ? (
-                    <div className="w-full" style={{ aspectRatio: `${dims.w} / ${dims.h}` }} />
-                  ) : (
-                    <PageImage
-                      src={readerPageUrl(c.id, j)}
-                      alt={`${c.title} 第 ${j + 1} 页`}
-                      className="block w-full"
-                      style={dims ? { aspectRatio: `${dims.w} / ${dims.h}` } : undefined}
-                      onNatural={(w, h) => {
-                        if (w > 0 && h > 0) dimsRef.current.set(g, { w, h })
-                      }}
-                    />
-                  )}
-                </div>
-              )
-            })}
-          </Fragment>
-        ))}
+          {Array.from({ length: baseCount }, (_, p) => {
+            const dims = dimsRef.current.get(p)
+            const recycled = curGlobal - p > RECYCLE_BEHIND && dims !== undefined
+            return (
+              // 占位高度：懒加载图高度为 0，没有保底高度时恢复定位/缩放锚点全部失真；
+              // 图片加载后真实高度大于占位自然撑开，条漫页通常远高于此值
+              <div key={p} data-page={p} style={{ minHeight: '50vh' }}>
+                {recycled && dims ? (
+                  <div className="w-full" style={{ aspectRatio: `${dims.w} / ${dims.h}` }} />
+                ) : (
+                  <PageImage
+                    src={readerPageUrl(chapterId, p)}
+                    alt={`第 ${p + 1} 页`}
+                    eager={p >= initialPage - 6 && p <= initialPage + 2}
+                    className="block w-full"
+                    style={dims ? { aspectRatio: `${dims.w} / ${dims.h}` } : undefined}
+                    onNatural={(w, h) => {
+                      if (w > 0 && h > 0) dimsRef.current.set(p, { w, h })
+                    }}
+                  />
+                )}
+              </div>
+            )
+          })}
+          {extras.map((c) => (
+            <Fragment key={c.id}>
+              <div className="my-8 flex items-center gap-3 px-8 text-xs text-white/40">
+                <span className="h-px flex-1 bg-white/10" />
+                下一话 · {c.title}
+                <span className="h-px flex-1 bg-white/10" />
+              </div>
+              {Array.from({ length: c.pageCount }, (_, j) => {
+                const g = c.start + j
+                const dims = dimsRef.current.get(g)
+                const recycled = curGlobal - g > RECYCLE_BEHIND && dims !== undefined
+                return (
+                  // data-page 挂在包装层：占位/重试/回收的任何形态下观察者都追得到这一页
+                  <div key={`${c.id}-${j}`} data-page={g} style={{ minHeight: '50vh' }}>
+                    {recycled && dims ? (
+                      <div className="w-full" style={{ aspectRatio: `${dims.w} / ${dims.h}` }} />
+                    ) : (
+                      <PageImage
+                        src={readerPageUrl(c.id, j)}
+                        alt={`${c.title} 第 ${j + 1} 页`}
+                        className="block w-full"
+                        style={dims ? { aspectRatio: `${dims.w} / ${dims.h}` } : undefined}
+                        onNatural={(w, h) => {
+                          if (w > 0 && h > 0) dimsRef.current.set(g, { w, h })
+                        }}
+                      />
+                    )}
+                  </div>
+                )
+              })}
+            </Fragment>
+          ))}
         </div>
-      </div>
-
-      {/* 悬浮缩放控制（右下，与单双页模式一致；⟲ 复位缩放） */}
-      <div className="absolute bottom-10 right-4 flex gap-1 rounded-lg bg-black/60 p-1 backdrop-blur">
-        <ZoomBtn label="−" onClick={() => zoomTo(zoom - 0.1)} />
-        <span className="grid w-12 place-items-center text-xs text-white/90">
-          {Math.round(zoom * 100)}%
-        </span>
-        <ZoomBtn label="＋" onClick={() => zoomTo(zoom + 0.1)} />
-        <ZoomBtn label="⟲" onClick={() => zoomTo(1)} />
       </div>
     </>
   )

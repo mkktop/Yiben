@@ -59,7 +59,7 @@
     assert('PDF Home 同步定位画面', document.querySelector('div[data-page="0"]').getBoundingClientRect().top >= -20)
     key('ArrowRight')
     await wait(async () => (await readPage(ids.pdf[0])) === 1, 'PDF 下一页键')
-    assert('PDF 下一页键同步定位画面', Math.abs(document.querySelector('div[data-page="1"]').getBoundingClientRect().top) < 30)
+    assert('PDF 下一页键同步定位画面', Math.abs(document.querySelector('div[data-page="1"]').getBoundingClientRect().top - document.querySelector('[data-reading-surface]').getBoundingClientRect().top) < 30)
     key('End')
     await wait(async () => (await readPage(ids.pdf[0])) === 17, 'PDF End 到末页')
     assert('PDF 隐藏无效图像控制', !document.querySelector('button[title="双页模式（M 循环切换）"]') && !document.querySelector('button[title="旋转（R）"]') && document.body.textContent.includes('PDF · 连续阅读'))
@@ -96,9 +96,16 @@
     await wait(async () => (await readPage(ids.sea[1])) === 0, '嵌入话首页')
     key('PageUp')
     await wait(async () => (await readPage(ids.sea[0])) === 3, '嵌入话回退到上一话末页')
-    assert('条漫跨话回退不重复叠加偏移', Math.abs(document.querySelector('div[data-page="3"]').getBoundingClientRect().top) < 30)
+    assert('条漫跨话回退不重复叠加偏移', Math.abs(document.querySelector('div[data-page="3"]').getBoundingClientRect().top - document.querySelector('[data-reading-surface]').getBoundingClientRect().top) < 30)
     document.querySelector('div[data-page="5"]').scrollIntoView({ block: 'start' })
     await wait(async () => (await readPage(ids.sea[1])) >= 1, '回到拼接话')
+    const seriesId = (await window.yudu.reader.chapter(ids.sea[0])).chapter.series_id
+    const before = await window.yudu.reader.getPrefs(seriesId)
+    for (const letter of ['d', 's', 'r', 'c']) key(letter)
+    await delay(100)
+    const after = await window.yudu.reader.getPrefs(seriesId)
+    assert('条漫隐藏分页设置且不响应对应快捷键', !document.querySelector('button[title="更多阅读设置"]') &&
+      ['rtl', 'fit', 'rotate', 'spreadOffset'].every(name => before[name] === after[name]))
     key('t')
     await wait(() => document.querySelector(`button img[src^="yudu://page-thumb/${ids.sea[1]}/"]`), '缩略图跟随嵌入话')
     assert('条漫缩略图跟随当前话', !document.querySelector(`button img[src^="yudu://page-thumb/${ids.sea[0]}/"]`))
@@ -125,10 +132,52 @@
       ).enhance === true
     )
     key('m')
-    await wait(() => location.hash.includes(`/reader/${ids.sea[1]}`) && document.querySelector(`img[src^="yudu://page/${ids.sea[1]}/2"]`), '拼接话切换单页')
+    await wait(() => location.hash.includes(`/reader/${ids.sea[1]}`) && document.querySelector(`[data-page-spread] img[src^="yudu://page/${ids.sea[1]}/2"]`), '拼接话切换单页')
     assert('条漫切模式保留当前话和局部页码', (await readPage(ids.sea[1])) === 2 && !document.querySelector(`img[src^="yudu://page/${ids.sea[0]}/"]`))
+    // 真正打开目录并从第二话回到第一话，覆盖相同系列内的跳转和偏好恢复。
+    const control = (title) => document.querySelector(`button[title^="${title}"]`)
+    control('章节目录').click()
+    const currentChapter = '[role="dialog"] button[aria-current="true"]'
+    await wait(() => document.querySelector(currentChapter), '目录定位当前话')
+    const previousTitle = (await window.yudu.reader.chapter(ids.sea[0])).chapter.title
+    const previousEntry = [...document.querySelectorAll('[role="dialog"] button')].find(button => button.title === previousTitle)
+    assert('章节目录区分当前话和其他话', previousEntry && !previousEntry.hasAttribute('aria-current'))
+    previousEntry.click()
+    await wait(() => location.hash.includes(`/reader/${ids.sea[0]}`) && document.querySelector(`[data-page-spread] img[src^="yudu://page/${ids.sea[0]}/"]`), '目录跨话')
+    key('Home')
+    control('双页模式').click()
+    await wait(() => control('双页模式').getAttribute('aria-pressed') === 'true', '切换双页')
+    key('c')
+    key('ArrowRight')
+    await wait(() => control('点击输入')?.textContent.startsWith('2 /'), '正文扉页单独显示')
+    key('ArrowRight')
+    await wait(() => control('点击输入')?.textContent.startsWith('3-4 /'), '末屏显示双页')
+    await wait(async () => (await window.yudu.reader.chapter(ids.sea[0])).progress?.completed === 1 && (await readPage(ids.sea[0])) === 2, '保存末屏进度')
+    assert('双页末屏标记已读并保留起始页', document.querySelector('input[aria-label="阅读进度"]').value === '4')
+    key('r')
+    const pair = () => [...document.querySelectorAll('[data-page-spread] img')]
+    await wait(() => pair().length === 2 && pair().every(img => img.naturalWidth && img.style.transform.includes('90deg')), '双页旋转')
+    const [left, right] = pair().map(img => img.getBoundingClientRect()).sort((a,b) => a.left-b.left)
+    assert('旋转后的两页完整显示且不重叠', left.width > 0 && left.right <= right.left + 1 && left.left >= -1 && right.right <= innerWidth + 1)
+    key('t')
+    // 等待缩略图完成布局，再检查按钮命中区域，避免读到切换前的画面。
+    const zoomCenter = () => {
+      const bounds = control('放大').getBoundingClientRect()
+      return document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+    }
+    await wait(() => control('第 3 页')?.querySelector('img')?.naturalWidth &&
+      zoomCenter()?.closest('button') === control('放大'), '缩略图打开后缩放按钮可点击')
+    assert('缩略图不遮挡缩放按钮', control('第 3 页').getBoundingClientRect().bottom <=
+      control('放大').getBoundingClientRect().top)
+    key('t')
+    await wait(() => !control('第 3 页'), '关闭缩略图')
+    key('Enter')
+    await wait(() => getComputedStyle(control('放大')).visibility === 'hidden', '沉浸隐藏缩放')
+    document.querySelector('[data-page-spread]').dispatchEvent(new MouseEvent('click', {bubbles:true,clientX:innerWidth/2,clientY:innerHeight/2}))
+    await wait(() => getComputedStyle(control('放大')).visibility === 'visible', '中心点击退出沉浸')
+    assert('沉浸开关保留末屏页码', control('点击输入').textContent.startsWith('3-4 /'))
     await route(ids.spread)
-    await wait(() => document.querySelector('img[src^="yudu://page/"]')?.complete, '跨页章节')
+    await wait(() => document.querySelector(`[data-page-spread] img[src^="yudu://page/${ids.spread}/"]`)?.naturalWidth, '跨页章节')
     document.querySelector('button[title="双页模式（M 循环切换）"]').click()
     await delay(250)
     await wait(
