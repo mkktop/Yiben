@@ -6,7 +6,9 @@ import { cn } from '@/lib/utils'
  * 卡片 rounded-xl border bg-card shadow-sm；卡片头带下边框；卡片体 p-5 space-y-4。
  */
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <section className={cn('rounded-xl border bg-card shadow-sm', className)}>{children}</section>
+  return (
+    <section className={cn('rounded-xl border bg-card shadow-sm', className)}>{children}</section>
+  )
 }
 
 export function CardHeader({
@@ -20,9 +22,12 @@ export function CardHeader({
 }) {
   return (
     <div
-      className={cn('flex items-center justify-between gap-4 border-b border-border/60 px-5 py-3.5', className)}
+      className={cn(
+        'flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-5 py-3.5',
+        className
+      )}
     >
-      <h2 className="text-sm font-semibold">{title}</h2>
+      <h2 className="min-w-0 break-words text-sm font-semibold">{title}</h2>
       {action}
     </div>
   )

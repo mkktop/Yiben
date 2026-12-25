@@ -94,7 +94,10 @@
       throw new Error('确认回归不应调用原生 window.confirm')
     }
     location.hash = '/settings'
-    await wait(() => section('云端缓存') && section('数据库备份与恢复'), '设置页缓存与备份')
+    await wait(() => document.querySelector('nav[aria-label="设置分区"]'), '设置页')
+    const nav = document.querySelector('nav[aria-label="设置分区"]')
+    button('缓存', nav).click()
+    await wait(() => section('云端缓存'), '设置页缓存')
     await wait(() => button('清除全部', section('云端缓存')) &&
       !button('清除全部', section('云端缓存')).disabled, '缓存统计载入')
     await wait(() => fixture.series.every((entry) =>
@@ -172,6 +175,8 @@
     assert('确认全部清理删除实际文件并保留阅读进度',
       finalCache.files === 0 && finalCache.totalBytes === 0 && await sameProgress())
 
+    button('备份', nav).click()
+    await wait(() => section('数据库备份与恢复'), '设置页备份')
     const backupSection = section('数据库备份与恢复')
     const backupRow = () => [...backupSection.querySelectorAll('[data-backup-id]')].find((node) =>
       node.getAttribute('data-backup-id') === backup.id)

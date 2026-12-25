@@ -1,6 +1,16 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { BarChart3, Cloud, Home, Library, Search, Settings, X } from 'lucide-react'
+import {
+  PanelLeftClose,
+  PanelLeftOpen,
+  BarChart3,
+  Cloud,
+  Home,
+  Library,
+  Search,
+  Settings,
+  X
+} from 'lucide-react'
 import { useDataStore } from '@/stores/data'
 import { useUpdateStore } from '@/stores/update'
 import { ThemePicker } from '@/components/ThemePicker'
@@ -18,6 +28,7 @@ const navItems = [
 ]
 
 export function AppShell() {
+  const [compact, setCompact] = useState(() => localStorage.getItem('sidebar-compact') === 'true')
   const { query, setQuery } = useDataStore()
   const navigate = useNavigate()
   const location = useLocation()
@@ -41,22 +52,33 @@ export function AppShell() {
 
   return (
     <div className="flex h-screen overflow-hidden">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-sidebar-border bg-sidebar">
-        <div className="flex h-14 items-center gap-2.5 px-5 [-webkit-app-region:drag]">
+      <aside
+        className={cn(
+          'flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 motion-reduce:transition-none',
+          compact ? 'w-16' : 'w-[136px] lg:w-[180px]'
+        )}
+      >
+        <div className="flex h-14 items-center gap-2.5 px-4 [-webkit-app-region:drag]">
           <LogoMark className="size-8 rounded-lg shadow-sm transition-transform duration-150 hover:scale-105" />
-          <span className="font-serif text-lg font-semibold tracking-wide">雨读</span>
+          {!compact && (
+            <span className="whitespace-nowrap font-serif text-lg font-semibold tracking-wide">
+              雨读
+            </span>
+          )}
         </div>
 
-        <nav className="flex-1 space-y-1 px-3 py-3">
+        <nav className="flex-1 space-y-1.5 px-2.5 py-4">
           {navItems.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={label}
               to={to}
+              title={label}
+              aria-label={label}
               className={({ isActive }) =>
                 cn(
-                  'relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors duration-150',
+                  'relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm whitespace-nowrap transition-colors duration-150',
                   isActive
-                    ? 'bg-sidebar-accent font-medium text-foreground'
+                    ? 'bg-primary/10 font-medium text-primary'
                     : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground'
                 )
               }
@@ -67,19 +89,20 @@ export function AppShell() {
                     <span className="absolute top-1/2 left-0 h-5 w-[3px] -translate-y-1/2 rounded-full bg-primary" />
                   )}
                   <Icon className="size-4 shrink-0" />
-                  {label}
+                  {!compact && label}
                 </>
               )}
             </NavLink>
           ))}
         </nav>
 
-        <div className="border-t border-sidebar-border px-3 py-2.5">
+        <div className="border-t border-sidebar-border px-2 py-2.5">
           <button
-            onClick={() => hasUpdate && navigate('/settings')}
-            title={hasUpdate ? '发现新版本，点击前往设置页下载' : undefined}
+            onClick={() => navigate('/settings?tab=update')}
+            aria-label="版本与更新"
+            title={hasUpdate ? '发现新版本，点击前往设置页下载' : '版本与更新'}
             className={cn(
-              'flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors duration-150',
+              'flex w-full items-center justify-center gap-1 rounded-md py-1 text-xs transition-colors duration-150',
               hasUpdate
                 ? 'text-primary hover:bg-sidebar-accent/60 hover:text-primary/80'
                 : 'text-muted-foreground/80 hover:bg-sidebar-accent/60 hover:text-foreground'
@@ -98,7 +121,19 @@ export function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border/60 bg-background pl-6 [-webkit-app-region:drag]">
-          <div className="relative w-full max-w-md [-webkit-app-region:no-drag]">
+          <button
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground [-webkit-app-region:no-drag]"
+            title={compact ? '展开侧栏' : '收起侧栏'}
+            aria-label={compact ? '展开侧栏' : '收起侧栏'}
+            aria-expanded={!compact}
+            onClick={() => {
+              localStorage.setItem('sidebar-compact', String(!compact))
+              setCompact(!compact)
+            }}
+          >
+            {compact ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+          </button>
+          <div className="relative w-full max-w-[345px] [-webkit-app-region:no-drag]">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground/70" />
             <Input
               ref={searchRef}
@@ -111,8 +146,9 @@ export function AppShell() {
                   else e.currentTarget.blur()
                 }
               }}
-              placeholder="搜索书架，回车查看结果…"
-              className="peer h-9 rounded-full border-transparent bg-muted/60 pl-10 pr-20 transition placeholder:text-muted-foreground/60 hover:bg-muted focus-visible:border-transparent focus-visible:bg-background focus-visible:shadow-xs focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:outline-none"
+              placeholder="搜索书架"
+              aria-label="搜索书架"
+              className="peer h-9 rounded-lg border-transparent bg-muted/60 pl-10 pr-20 transition placeholder:text-muted-foreground/60 hover:bg-muted focus-visible:border-transparent focus-visible:bg-background focus-visible:shadow-xs focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:outline-none"
             />
             {query ? (
               <button
@@ -141,7 +177,7 @@ export function AppShell() {
           {/* 书房顶光：--ambient 径向光晕，浅色更亮、深色更收敛 */}
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 top-0 h-60 bg-[radial-gradient(ellipse_60%_100%_at_50%_0%,var(--ambient),transparent_70%)] opacity-35 dark:opacity-20"
+            className="pointer-events-none absolute inset-x-0 top-0 h-60 bg-[radial-gradient(ellipse_60%_100%_at_50%_0%,var(--ambient),transparent_70%)] opacity-15 dark:opacity-10"
           />
         </div>
       </div>

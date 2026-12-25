@@ -89,7 +89,7 @@ import { removeSeriesArtifacts } from './thumbnail'
 import { takePendingOpenFile } from './openFile'
 import { getBossKey, reapplyBossKey } from './bossKey'
 import { isValidAccelerator } from './util/accelerator'
-import { archiveKindOf, isImageFile, longPath } from './util/paths'
+import { archiveKindOf, isImageFile, longPath, naturalCompare } from './util/paths'
 import { createBackup, listBackups, scheduleRestore } from './backup'
 import { offlineStatus, setOfflinePinned } from './cloud189/offline'
 import {
@@ -129,9 +129,11 @@ function toBrowseResult(
   return {
     folders: entries
       .filter((e) => e.isDir)
+      .sort((a, b) => naturalCompare(a.name, b.name))
       .map((e) => ({ id: e.id, name: e.name, mounted: isMounted(e) || undefined })),
     files: entries
       .filter((e) => !e.isDir)
+      .sort((a, b) => naturalCompare(a.name, b.name))
       .map((e) => ({
         id: e.id,
         name: e.name,

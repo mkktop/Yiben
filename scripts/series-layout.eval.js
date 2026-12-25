@@ -86,6 +86,9 @@
         Math.abs(Number(hero.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')) - initial.chapters.reduce((sum, item) =>
           sum + (item.completed === 1 ? 1 : item.read_page !== null && item.page_count > 0 ? Math.min(0.99, Math.max(0, (item.read_page + 1) / item.page_count)) : 0), 0)) < 0.0001)
     }
+    const management = document.querySelector('aside details')
+    management.querySelector('summary').click()
+    assert('展开系列管理后可访问维护操作', management.open && button('合并系列').getClientRects().length > 0)
     const actions = [
       ['编辑信息', '编辑信息'],
       ['元数据', '在线元数据与回写'],
@@ -112,6 +115,7 @@
     await wait(() => button('确认移出'), '移出确认')
     assert('移出仍有明确确认并说明进度保留', document.body.textContent.includes('移出后重扫不会恢复，进度保留'))
     button('取消').click()
+    management.querySelector('summary').click()
     const final = await window.yudu.series.get(series.id)
     assert('查看维护弹窗与取消确认保留全部进度', JSON.stringify(initialProgress) ===
       JSON.stringify(final.chapters.map((item) => [item.id, item.read_page, item.completed])))

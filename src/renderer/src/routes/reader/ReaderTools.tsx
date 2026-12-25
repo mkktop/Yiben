@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '@/components/ui/dialog'
 import { ReaderAppearance } from '@/components/ReaderAppearance'
@@ -57,7 +58,7 @@ export function ReaderTools({
   return (
     <>
       {!prefs.immersive && !blocked && (
-        <div className="absolute bottom-16 left-3 z-30 flex gap-1 rounded-xl border border-border/50 bg-background/80 p-1 text-foreground shadow-lg backdrop-blur-md">
+        <div className="ml-1 flex items-center gap-1 border-l pl-1">
           <button
             className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             onClick={() => setPanel('appearance')}
@@ -76,7 +77,7 @@ export function ReaderTools({
           )}
         </div>
       )}
-      {panel === 'appearance' && (
+      {panel === 'appearance' && createPortal(
         <Dialog title={allowImages ? '护眼与图像增强' : '护眼设置'} onClose={() => setPanel('none')}>
           <div className="p-5">
             <ReaderAppearance
@@ -86,9 +87,9 @@ export function ReaderTools({
               onChange={(value) => patchReaderPrefs(seriesId, value)}
             />
           </div>
-        </Dialog>
+        </Dialog>, document.body
       )}
-      {panel === 'grid' && (
+      {panel === 'grid' && createPortal(
         <Dialog
           title={`页面全览 · ${prefs.pageCount || '页数未知'}`}
           onClose={() => setPanel('none')}
@@ -102,7 +103,7 @@ export function ReaderTools({
               setPanel('none')
             }}
           />
-        </Dialog>
+        </Dialog>, document.body
       )}
     </>
   )

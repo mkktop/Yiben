@@ -37,7 +37,17 @@ export function LayoutPicker({
 }
 
 /** 无目标时依次扫描所有书库。汇总失败的库，避免下一轮进度覆盖上轮错误。 */
-export function ScanActions({ target, disabled }: { target?: Target; disabled?: boolean }) {
+export function ScanActions({
+  target,
+  disabled,
+  compact,
+  fullOnly
+}: {
+  target?: Target
+  disabled?: boolean
+  compact?: boolean
+  fullOnly?: boolean
+}) {
   const active = useScanStore((s) => s.active)
   const [pending, setPending] = useState(false)
   const busy = pending || active || !!disabled
@@ -100,25 +110,29 @@ export function ScanActions({ target, disabled }: { target?: Target; disabled?: 
           onChange={(layout) => void run({ mode: 'full', layout })}
         />
       )}
-      <Button
-        variant={target ? 'ghost' : 'outline'}
-        size="sm"
-        disabled={busy}
-        title="跳过未变化的目录和章节"
-        onClick={() => void run({ mode: 'incremental' })}
-      >
-        <RefreshCw className={pending ? 'animate-spin' : ''} />
-        增量扫描
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={busy}
-        title="重新读取所有目录，适用于目录时间未更新或漏扫时"
-        onClick={() => void run({ mode: 'full' })}
-      >
-        完整扫描
-      </Button>
+      {!fullOnly && (
+        <Button
+          variant={target ? 'ghost' : 'outline'}
+          size="sm"
+          disabled={busy}
+          title="增量扫描，跳过未变化的目录和章节"
+          onClick={() => void run({ mode: 'incremental' })}
+        >
+          <RefreshCw className={pending ? 'animate-spin' : ''} />
+          {compact ? '扫描' : '增量扫描'}
+        </Button>
+      )}
+      {!compact && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          title="重新读取所有目录，适用于目录时间未更新或漏扫时"
+          onClick={() => void run({ mode: 'full' })}
+        >
+          {!target && <RefreshCw />}完整扫描
+        </Button>
+      )}
     </div>
   )
 }

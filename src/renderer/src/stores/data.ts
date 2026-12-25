@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { SeriesFilter } from '@shared/types'
+import type { SeriesSort, SeriesFilter } from '@shared/types'
 
 interface DataState {
   /** 扫描完成/库变更后自增，驱动列表重新拉取 */
@@ -8,6 +8,8 @@ interface DataState {
   /** 顶栏搜索词 */
   query: string
   setQuery: (q: string) => void
+  librarySort: SeriesSort
+  setLibrarySort: (sort: SeriesSort) => void
   libraryFilter: SeriesFilter
   setLibraryFilter: (filter: SeriesFilter) => void
   libraryShelfId: number | null
@@ -19,6 +21,8 @@ export const useDataStore = create<DataState>((set) => ({
   bump: () => set((s) => ({ version: s.version + 1 })),
   query: '',
   setQuery: (query) => set({ query }),
+  librarySort: 'title',
+  setLibrarySort: (librarySort) => set({ librarySort }),
   libraryFilter: 'all',
   setLibraryFilter: (libraryFilter) => set({ libraryFilter }),
   libraryShelfId: null,

@@ -58,9 +58,21 @@
     await delay(400)
     assert(`返回书架保留滚动位置（${before} → ${grid().scrollTop}）`, Math.abs(grid().scrollTop - before) < 2 && !!grid().querySelector(`[data-series-card="${cardId}"]`))
 
+    const menu = document.querySelector('button[aria-label="更多书架操作"]')
+    menu.click()
+    await wait(() => button('完整扫描') && button('书库管理') && button('批量管理'), '展开书架操作')
+    button('完整扫描').dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))
+    await wait(() => !button('完整扫描'), '收起书架操作')
+    assert('退出菜单恢复焦点', document.activeElement === menu)
     button('在读').click()
     await wait(() => grid()?.querySelector(`[data-series-card="${fixture.longSeries}"]`), '在读筛选')
-    button('交互回归书架').click()
+    const chooseShelf = () => document.querySelector('select[aria-label="选择书架"]')
+    const order = () => document.querySelector('select[aria-label="书架排序"]')
+    const shelf = [...chooseShelf().options].find(option => option.text === '交互回归书架')
+    chooseShelf().value = shelf.value
+    chooseShelf().dispatchEvent(new Event('change', { bubbles: true }))
+    order().value = 'recent'
+    order().dispatchEvent(new Event('change', { bubbles: true }))
     await delay(300)
     const longCard = grid().querySelector(`[data-series-card="${fixture.longSeries}"]`)
     assert('首话未完成的作品也显示在读与进度，封面书名不重复', longCard.textContent.includes('在读') && longCard.textContent.includes('%') && longCard.textContent.split(fixture.longTitle).length === 2)
@@ -68,7 +80,7 @@
     await wait(() => document.querySelector('[data-chapter-list]'), '长章节详情')
     history.back()
     await wait(() => grid()?.querySelector(`[data-series-card="${fixture.longSeries}"]`), '返回筛选书架')
-    assert('返回后保留阅读筛选和虚拟书架', button('在读').getAttribute('aria-pressed') === 'true' && button('交互回归书架').getAttribute('aria-pressed') === 'true')
+    assert('返回后保留阅读筛选、排序和虚拟书架', button('在读').getAttribute('aria-pressed') === 'true' && chooseShelf().value === shelf.value && order().value === 'recent')
 
     grid().querySelector(`[data-series-card="${fixture.longSeries}"]`).click()
     await wait(() => document.querySelector('[data-chapter-list]'), '章节列表')

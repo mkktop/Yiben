@@ -99,7 +99,7 @@ const api = {
   },
   libraries: {
     list: () => ipcRenderer.invoke('libraries:list'),
-    add: () => ipcRenderer.invoke('libraries:add'),
+    add: (): Promise<Library | null> => ipcRenderer.invoke('libraries:add'),
     remove: (id: number) => ipcRenderer.invoke('libraries:remove', id),
     cancelScan: (): Promise<void> => ipcRenderer.invoke('libraries:cancelScan'),
     rescan: (id: number, options?: ScanOptions): Promise<ScanResult> =>
@@ -115,6 +115,7 @@ const api = {
       libraryId?: number
       query?: string
       filter?: SeriesFilter
+      sort?: import('../shared/types').SeriesSort
       /** 归入某虚拟书架 */
       shelfId?: number
       /** 自定义标签（关联表），多个 AND 语义 */

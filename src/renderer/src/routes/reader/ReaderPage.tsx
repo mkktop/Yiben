@@ -163,11 +163,21 @@ export function ReaderPage() {
       useReaderStore.getState().init({ ...defaults, ...prefs }, myPageCount, startPage)
       readyFor.current = myId
       setInitializedId(myId)
-      // 方向提示：每次进入阅读器提示一次；条漫纵向阅读没有方向
+      // 每个翻页方向只提示一次。条漫没有横向翻页方向。
       if (!dirHintShown.current) {
         dirHintShown.current = true
         const s = useReaderStore.getState()
-        if (s.mode !== 'webtoon') setHint({ kind: 'direction', rtl: s.rtl })
+        if (s.mode !== 'webtoon') {
+          const key = 'yudu-direction-' + (s.rtl ? 'rtl' : 'ltr')
+          try {
+            if (!localStorage.getItem(key)) {
+              setHint({ kind: 'direction', rtl: s.rtl })
+              localStorage.setItem(key, '1')
+            }
+          } catch {
+            setHint({ kind: 'direction', rtl: s.rtl })
+          }
+        }
       }
       // 用完即清，避免返回再进时又跳到深链页
       if (deepPage != null) {
@@ -699,16 +709,17 @@ export function ReaderPage() {
           />
         )}
       </ReadingSurface>
-      <ReaderTools
-        chapterId={positionId}
-        seriesId={seriesId}
-        allowImages={chapter.kind !== 'pdf'}
-        blocked={panel !== 'none'}
-        onOpenChange={onToolsOpenChange}
-        onJump={(page) => jumpTo(positionId, page)}
-      />
-
       <ReaderChrome
+        tools={
+          <ReaderTools
+            chapterId={positionId}
+            seriesId={seriesId}
+            allowImages={chapter.kind !== 'pdf'}
+            blocked={panel !== 'none'}
+            onOpenChange={onToolsOpenChange}
+            onJump={(page) => jumpTo(positionId, page)}
+          />
+        }
         /** 页码指示/跳页的归属话（条漫跨话软切换后跟随拼接话） */
         positionChapterId={positionId}
         seriesId={seriesId}

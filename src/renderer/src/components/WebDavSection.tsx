@@ -2,19 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Card, CardBody, CardHeader } from './ui/card'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
-import { useAsync } from '@/hooks/useAsync'
+import { ArrowLeft } from 'lucide-react'
 import { useDataStore } from '@/stores/data'
 import { errorMessage } from '@/lib/utils'
 import { createDirectoryNavigation } from '@/lib/orderedInteraction'
 import {
-  ConnectionCheck,
   useReturnFolder,
   BrowseSection,
   RemoveSource,
   MountListSection,
   type MountRow
 } from './library/CloudShared'
-import type { ScanLayout, CloudBrowseResult, Library } from '@shared/types'
+import type { ScanLayout, CloudBrowseResult } from '@shared/types'
 
 type DirectoryPath = Array<{ id: string; name: string }>
 
@@ -23,22 +22,30 @@ type DirectoryPath = Array<{ id: string; name: string }>
  * 连接（验证 + 列根目录）→ 浏览目录树 → 选定目录挂载（可改名）；
  * 已挂载的书库支持改名、编辑连接信息（改密码不删库，进度保留）、内联确认移除。
  */
-export function WebDavSection() {
+export function WebDavSection({
+  accounts,
+  libraries,
+  initialId,
+  initialManage,
+  edit,
+  onExit
+}: {
+  accounts: { id: string; url: string }[]
+  libraries: MountRow[]
+  initialId: string
+  initialManage: boolean
+  edit?: { url: string; username: string }
+  onExit: () => void
+}) {
   const bump = useDataStore((s) => s.bump)
-  const version = useDataStore((s) => s.version)
-  const [name, setName] = useState('WebDAV 书库')
-  const [url, setUrl] = useState('')
-  const [username, setUsername] = useState('')
+  const [url, setUrl] = useState(edit?.url ?? '')
+  const [username, setUsername] = useState(edit?.username ?? '')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const restored = useReturnFolder()
-  const [accountId, setAccountId] = useState(restored?.kind === 'webdav' ? restored.sourceId : '')
-  const [manage, setManage] = useState(false)
-  const { data: accounts, error: accountsError } = useAsync(
-    () => window.yudu.webdav.accounts(),
-    [version]
-  )
+  const [accountId, setAccountId] = useState(initialId)
+  const [manage, setManage] = useState(initialManage)
   const [stack, setStack] = useState<DirectoryPath>([])
   const [browse, setBrowse] = useState<CloudBrowseResult | null>(null)
   const [browsing, setBrowsing] = useState(false)
@@ -58,11 +65,7 @@ export function WebDavSection() {
 
   const current = stack[stack.length - 1]
 
-  const { data: libraries } = useAsync<Library[]>(
-    () => window.yudu.libraries.list(),
-    [version, accounts]
-  )
-  const mounts = (libraries ?? []).filter((l) => l.kind === 'webdav' && l.source_id === accountId)
+  const mounts = libraries.filter((l) => l.kind === 'webdav' && l.source_id === accountId)
 
   useEffect(
     () => () => {
@@ -98,10 +101,10 @@ export function WebDavSection() {
     [accountId]
   )
   useEffect(() => {
-    if (restored?.kind === 'webdav') {
-      browseInto(restored.stack)
-      document.getElementById('webdav-section')?.scrollIntoView()
-    }
+    if (initialId && !initialManage)
+      browseInto(
+        restored?.kind === 'webdav' && restored.sourceId === initialId ? restored.stack : []
+      )
     return () => directoryNavigation.current.invalidate()
   }, [])
   const reloadCurrent = useCallback((): void => {
@@ -126,17 +129,10 @@ export function WebDavSection() {
     }
   }
 
-  /** 断开浏览：清掉内存里的凭据回到连接表单（已挂载的书库不受影响） */
+  /** 返回列表，取消尚未完成的目录请求。 */
   const disconnect = (): void => {
     directoryNavigation.current.invalidate()
-    setAccountId('')
-    setEditingId(null)
-    setManage(false)
-    setConfirmId(null)
-    setStack([])
-    setBrowse(null)
-    setPassword('')
-    setError('')
+    onExit()
   }
 
   const openAccount = (id: string, lib?: MountRow): void => {
@@ -221,61 +217,20 @@ export function WebDavSection() {
 
   return (
     <div className="space-y-6">
-      {accountsError && (
-        <p role="alert" className="text-destructive">
-          {accountsError}
-        </p>
+      {!accountId && (
+        <Button size="sm" variant="ghost" disabled={busy} onClick={onExit}>
+          <ArrowLeft />
+          返回账号列表
+        </Button>
       )}
-      {!accountId &&
-        accounts?.map((account) => (
-          <Card key={account.id}>
-            <CardHeader
-              title={`WebDAV · ${account.username}`}
-              action={<ConnectionCheck kind="webdav" id={account.id} />}
-            />
-            <CardBody>
-              <p className="truncate text-sm text-muted-foreground">{account.url}</p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setAccountId(account.id)
-                    setManage(true)
-                    setError('')
-                  }}
-                >
-                  管理已导入资源 ·{' '}
-                  {libraries?.filter((lib) => lib.source_id === account.id).length ?? 0}
-                </Button>
-                <Button size="sm" onClick={() => openAccount(account.id)}>
-                  浏览与导入
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setUsername(account.username)
-                    setUrl(account.url)
-                    setPassword('')
-                    document
-                      .querySelector<HTMLInputElement>('input[aria-label="WebDAV 密码"]')
-                      ?.focus()
-                  }}
-                >
-                  更新密码
-                </Button>
-              </div>
-            </CardBody>
-          </Card>
-        ))}
       {accountId && (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="ghost" onClick={disconnect}>
+            <ArrowLeft />
             返回账号列表
           </Button>
           <span className="min-w-0 flex-1 truncate text-sm">
-            {accounts?.find((a) => a.id === accountId)?.url}
+            {accounts.find((a) => a.id === accountId)?.url ?? url}
           </span>
           {manage ? (
             <Button size="sm" onClick={() => openAccount(accountId)}>
@@ -310,7 +265,7 @@ export function WebDavSection() {
             onCrumb={(_s, i) => browseInto(stack.slice(0, i + 1))}
             onEnter={(f) => browseInto([...stack, f])}
             addLabel={`把「${current?.name ?? '根目录'}」加入挂载`}
-            defaultName={current?.name ?? name}
+            defaultName={current?.name ?? 'WebDAV 书库'}
             mounted={mounts.some((m) => (m.cloud_folder_id || 'root') === (current?.id ?? 'root'))}
             importFolder={(id, name, layout) =>
               window.yudu.webdav.mount(accountId, id, name, layout)
@@ -321,47 +276,64 @@ export function WebDavSection() {
         )
       ) : (
         <Card>
-          <CardHeader title="WebDAV / NAS 书库" />
+          <CardHeader title={edit ? '更新 WebDAV 密码' : '连接 WebDAV / NAS'} />
           <CardBody>
-            <p className="text-xs text-muted-foreground">
-              输入漫画根目录的 WebDAV 地址，连接后浏览目录树、选择要挂载的文件夹；
-              支持散图、压缩包、PDF 和离线缓存。凭据保存在本机，系统加密不可用时会以明文保存。
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Input
-                aria-label="WebDAV 书库名称"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="书库名称"
-              />
-              <Input
-                aria-label="WebDAV 地址"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-                placeholder="https://nas.example.com/dav/comics/"
-              />
-              <Input
-                aria-label="WebDAV 用户名"
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                placeholder="用户名"
-              />
-              <Input
-                aria-label="WebDAV 密码"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="密码 / 应用密码"
-              />
-            </div>
-            <Button
-              size="sm"
-              disabled={busy || !url.trim() || !username || !password}
-              onClick={() => void connect()}
+            <form
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (!busy && url.trim() && username && password) void connect()
+              }}
             >
-              {busy ? '连接中…' : '保存账号并浏览'}
-            </Button>
-            {error && <p className="text-xs text-destructive">{error}</p>}
+              <label className="grid gap-2 text-sm font-medium">
+                服务器地址
+                <Input
+                  autoFocus={!edit}
+                  readOnly={!!edit}
+                  aria-label="WebDAV 地址"
+                  value={url}
+                  onChange={(event) => setUrl(event.target.value)}
+                  placeholder="https://nas.example.com/dav/comics/"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-4">
+                <label className="grid gap-2 text-sm font-medium">
+                  用户名
+                  <Input
+                    autoComplete="username"
+                    readOnly={!!edit}
+                    aria-label="WebDAV 用户名"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    placeholder="用户名"
+                  />
+                </label>
+                <label className="grid gap-2 text-sm font-medium">
+                  {edit ? '新密码' : '密码'}
+                  <Input
+                    autoComplete="current-password"
+                    autoFocus={!!edit}
+                    aria-label="WebDAV 密码"
+                    type="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder="密码 / 应用密码"
+                  />
+                </label>
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {edit ? '更新后，已导入的目录将使用新密码。' : '保存后可浏览目录、试读或导入书架。'}
+                凭据保存在本机，系统加密不可用时会以明文保存。
+              </p>
+              <Button type="submit" disabled={busy || !url.trim() || !username || !password}>
+                {busy ? '连接中…' : edit ? '更新密码并浏览' : '保存账号并浏览'}
+              </Button>
+              {error && (
+                <p role="alert" className="text-xs text-destructive">
+                  {error}
+                </p>
+              )}
+            </form>
           </CardBody>
         </Card>
       )}

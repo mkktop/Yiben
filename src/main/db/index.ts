@@ -802,6 +802,7 @@ const SERIES_AGG = `
      WHERE c.series_id = s.id) AS chapter_progress`
 
 export interface SeriesListOptions {
+  sort?: import('../../shared/types').SeriesSort
   libraryId?: number
   query?: string
   filter?: 'all' | 'unread' | 'reading' | 'completed' | 'read' | 'recent'
@@ -872,12 +873,13 @@ export function listSeries(opts: SeriesListOptions = {}): SeriesRow[] {
 
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : ''
   // 最近阅读：按该系列最近一次进度更新时间倒排（从未读过的排最后）
+  const sort = opts.sort ?? opts.filter
   const order =
-    opts.filter === 'read'
+    sort === 'read'
       ? `ORDER BY (SELECT MAX(p.updated_at) FROM progress p
-           JOIN effective_chapters c ON c.id = p.chapter_id WHERE c.series_id = s.id) DESC`
-      : opts.filter === 'recent'
-        ? 'ORDER BY s.added_at DESC'
+           JOIN effective_chapters c ON c.id = p.chapter_id WHERE c.series_id = s.id) DESC, s.title COLLATE NOCASE, s.id`
+      : sort === 'recent'
+        ? 'ORDER BY s.added_at DESC, s.id DESC'
         : 'ORDER BY s.title COLLATE NOCASE'
   const limit = opts.limit ? `LIMIT @limit OFFSET @offset` : ''
   if (opts.limit) {
@@ -1122,7 +1124,7 @@ export function recentlyAdded(limit: number): SeriesRow[] {
   return db
     .prepare(
       `SELECT s.*, ${SERIES_AGG}
-       FROM series s WHERE s.hidden = 0 AND s.missing = 0 AND s.id NOT IN (SELECT source_id FROM series_merges) ORDER BY s.added_at DESC LIMIT ?`
+       FROM series s WHERE s.hidden = 0 AND s.missing = 0 AND s.id NOT IN (SELECT source_id FROM series_merges) ORDER BY s.added_at DESC, s.id DESC LIMIT ?`
     )
     .all(limit) as SeriesRow[]
 }

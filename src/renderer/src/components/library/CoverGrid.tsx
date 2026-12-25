@@ -34,14 +34,14 @@ export function CoverCard({
   return (
     <button
       onClick={() => (selection ? selection.onToggle(series.id) : navigate(`/series/${series.id}`))}
-      className="group w-full text-left"
+      className="group block min-w-0 w-full text-left"
       title={series.title}
       aria-pressed={selection ? checked : undefined}
       data-series-card={series.id}
     >
       <div
         className={cn(
-          'relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-muted shadow-md transition-all duration-200',
+          'relative aspect-[3/4] w-full overflow-hidden rounded-lg bg-muted shadow-sm transition-all duration-200',
           selection
             ? checked
               ? 'ring-2 ring-primary'
@@ -66,15 +66,16 @@ export function CoverCard({
             <Check className="size-4" />
           </span>
         )}
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent p-2.5 pt-8 opacity-60 transition-opacity duration-200 group-hover:opacity-100">
-          <p className="line-clamp-2 text-xs font-medium text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.6)]">
-            {series.total_chapters !== undefined && `共 ${series.total_chapters} 话 · `}{status}
-            {reading && ` ${Math.min(99, Math.max(1, Math.round(progress * 100)))}%`}
-          </p>
-        </div>
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-black/15 to-transparent"
+        />
         {/* 已读完徽章：非选择模式才显示（右上角让位给勾选框） */}
         {!selection && read && (
-          <span aria-label="已读完" className="absolute right-2 top-2 z-10 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground shadow-sm">
+          <span
+            aria-label="已读完"
+            className="absolute right-2 top-2 z-10 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground shadow-sm"
+          >
             <Check className="size-3" />
           </span>
         )}
@@ -86,10 +87,15 @@ export function CoverCard({
           />
         )}
       </div>
-      <p className="mt-2 line-clamp-1 text-sm font-medium transition-colors duration-200 group-hover:text-primary">
+      <p className="mt-2 truncate text-sm font-medium transition-colors duration-200 group-hover:text-primary">
         {series.title}
       </p>
-      <p className="h-4 line-clamp-1 text-xs text-muted-foreground">{series.author ?? ''}</p>
+      <p className="h-4 truncate text-xs text-muted-foreground" title={series.author || undefined}>
+        {series.author && <>{series.author} · </>}
+        {series.total_chapters !== undefined && `共 ${series.total_chapters} 话 · `}
+        {status}
+        {reading && ` ${Math.min(99, Math.max(1, Math.round(progress * 100)))}%`}
+      </p>
     </button>
   )
 }
@@ -117,13 +123,6 @@ export function EmptyHint({
 }) {
   return (
     <div className="relative flex h-full flex-col items-center justify-center overflow-hidden py-20 text-center">
-      {/* 品牌水印：超大半透明衬线「一」 */}
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-0 grid select-none place-items-center font-serif text-[10rem] font-bold leading-none text-foreground/[0.12] dark:text-foreground/[0.16]"
-      >
-        一
-      </span>
       <BookOpen className="relative mb-3 size-10 text-muted-foreground/50" />
       <div className="relative text-sm font-medium text-foreground">{children}</div>
       {hint !== undefined && (
@@ -165,7 +164,13 @@ const MIN_COL_WIDTH = 172
 const scrollMemory = new Map<string, number>()
 
 /** 封面墙：按容器宽度定列数，按行虚拟滚动 */
-export function CoverGrid({ series, loading, emptyHint, selection, memoryKey = 'library' }: CoverGridProps) {
+export function CoverGrid({
+  series,
+  loading,
+  emptyHint,
+  selection,
+  memoryKey = 'library'
+}: CoverGridProps) {
   const parentRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const savedOffset = useRef(scrollMemory.get(memoryKey) ?? 0)
@@ -184,7 +189,7 @@ export function CoverGrid({ series, loading, emptyHint, selection, memoryKey = '
 
   const columns = Math.max(2, Math.floor((width - 16) / MIN_COL_WIDTH))
   // 封面 3:4、列距 20px，文字两行与下方间距共 68px；固定行高避免恢复时估算值二次跳动。
-  const rowHeight = ((width - (columns - 1) * 20) / columns) * 4 / 3 + 68
+  const rowHeight = (((width - (columns - 1) * 20) / columns) * 4) / 3 + 68
 
   const count = loading ? 18 : (series?.length ?? 0)
   const rows = Math.ceil(count / columns)
@@ -213,9 +218,15 @@ export function CoverGrid({ series, loading, emptyHint, selection, memoryKey = '
   const items = loading ? Array.from({ length: 18 }).map(() => null) : (series ?? [])
 
   return (
-    <div ref={parentRef} data-cover-grid className="h-full overflow-y-auto" onScroll={(event) => {
-      if (restoredRef.current && !loading) scrollMemory.set(memoryKey, event.currentTarget.scrollTop)
-    }}>
+    <div
+      ref={parentRef}
+      data-cover-grid
+      className="h-full overflow-y-auto"
+      onScroll={(event) => {
+        if (restoredRef.current && !loading)
+          scrollMemory.set(memoryKey, event.currentTarget.scrollTop)
+      }}
+    >
       {!loading && count === 0 && <EmptyHint>{emptyHint ?? '这里还是空的'}</EmptyHint>}
       <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
         {rowVirtualizer.getVirtualItems().map((row) => (

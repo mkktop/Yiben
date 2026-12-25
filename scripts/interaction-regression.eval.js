@@ -96,6 +96,9 @@
     await wait(() => !heading('书架与标签'), '归属弹窗关闭')
 
     const before = (await window.yudu.reader.chapter(chapter.id)).progress
+    const manage = document.querySelector('aside details')
+    assert('系列管理默认收起', !manage.open)
+    manage.querySelector('summary').click()
     button('重置进度').click()
     await wait(() => heading('重置阅读进度'), '重置确认弹窗')
     assert('打开重置确认不会修改数据库',

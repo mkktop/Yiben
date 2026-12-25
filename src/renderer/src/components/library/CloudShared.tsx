@@ -6,6 +6,8 @@ import {
   ArrowLeft,
   Check,
   FileArchive,
+  FileImage,
+  FileText,
   Folder,
   FolderPlus,
   Loader2,
@@ -282,8 +284,7 @@ export function BrowseSection({
   onAdd,
   mounted,
   importFolder,
-  addBusy,
-  onExit
+  addBusy
 }: {
   source: Omit<PreviewRequest, 'name' | 'file'>
   stack: Array<{ id: string; name: string }>
@@ -302,8 +303,6 @@ export function BrowseSection({
   mounted: boolean
   importFolder: (id: string, name: string, layout: ScanLayout) => Promise<unknown>
   addBusy: boolean
-  /** 退出浏览（WebDAV 连接阶段的「断开」） */
-  onExit?: { label: string; onClick: () => void }
 }) {
   const [layout, setLayout] = useState<ScanLayout>('multi')
   const [naming, setNaming] = useState(false)
@@ -369,32 +368,35 @@ export function BrowseSection({
   return (
     <Card>
       <CardHeader
-        title={
-          <>
-            浏览目录
-            <span className="ml-2 text-xs font-normal text-muted-foreground">试读或导入漫画</span>
-          </>
-        }
+        title="浏览目录"
         action={
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              title={addLabel}
+              disabled={
+                mounted ||
+                naming ||
+                !!selected.length ||
+                importing ||
+                addBusy ||
+                browsing ||
+                !browse
+              }
+              onClick={() => setNaming(true)}
+            >
+              <FolderPlus />
+              {mounted ? '已导入' : '导入书架'}
+            </Button>
+
             {browse?.files.some((f) => f.readable) && (
               <Button
                 size="sm"
-                variant="outline"
                 disabled={opening || browsing || importing}
                 onClick={() => void preview()}
               >
                 {opening ? '打开中…' : '试读本目录'}
-              </Button>
-            )}
-            {onExit && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs"
-                onClick={onExit.onClick}
-              >
-                {onExit.label}
               </Button>
             )}
             <Button
@@ -432,12 +434,12 @@ export function BrowseSection({
             根目录
           </button>
           {stack.map((s, i) => (
-            <span key={s.id} className="flex items-center gap-1">
+            <span key={s.id} className="flex min-w-0 items-center gap-1">
               <span className="opacity-40">/</span>
               <button
                 onClick={() => onCrumb(s, i)}
                 className={cn(
-                  'rounded px-1 hover:text-foreground',
+                  'truncate rounded px-1 hover:text-foreground',
                   i === stack.length - 1 && 'text-foreground'
                 )}
               >
@@ -447,13 +449,53 @@ export function BrowseSection({
           ))}
         </div>
 
-        <div className="max-h-80 min-h-28 overflow-y-auto rounded-lg border p-1.5">
+        {!selected.length && naming && (
+          <div className="mt-3 flex items-center gap-2">
+            <Input
+              autoFocus
+              className="h-8 text-sm"
+              value={name}
+              disabled={addBusy}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && name.trim() && !addBusy && !browsing) {
+                  onAdd(name.trim(), layout)
+                  setNaming(false)
+                }
+                if (e.key === 'Escape') setNaming(false)
+              }}
+              placeholder="书库名称"
+            />
+            <LayoutPicker layout={layout} onChange={setLayout} disabled={addBusy} />
+            <Button
+              size="sm"
+              disabled={addBusy || browsing || !name.trim()}
+              onClick={() => {
+                onAdd(name.trim(), layout)
+                setNaming(false)
+              }}
+            >
+              {addBusy ? <Loader2 className="animate-spin" /> : <FolderPlus />}
+              确认导入
+            </Button>
+            <Button size="sm" variant="ghost" disabled={addBusy} onClick={() => setNaming(false)}>
+              取消
+            </Button>
+          </div>
+        )}
+        <div className="min-h-28 max-h-[clamp(16rem,50vh,48rem)] overflow-y-auto border-y border-border/60 py-1">
           {browsing ? (
-            <div className="flex items-center justify-center py-8 text-muted-foreground">
+            <div
+              role="status"
+              aria-label="正在读取目录"
+              className="flex items-center justify-center py-8 text-muted-foreground"
+            >
               <Loader2 className="size-4 animate-spin" />
             </div>
           ) : error && !browse ? (
-            <p className="px-3 py-8 text-center text-xs text-destructive">{error}</p>
+            <p role="alert" className="px-3 py-8 text-center text-xs text-destructive">
+              {error}
+            </p>
           ) : !browse || (browse.folders.length === 0 && browse.files.length === 0) ? (
             <p className="px-3 py-8 text-center text-xs text-muted-foreground">此目录为空</p>
           ) : (
@@ -478,10 +520,12 @@ export function BrowseSection({
                   <button
                     disabled={importing}
                     onClick={() => onEnter(f)}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-sm transition-colors hover:bg-accent/60"
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-sm transition-colors hover:bg-accent/60"
                   >
                     <Folder className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{f.name}</span>
+                    <span title={f.name} className="truncate">
+                      {f.name}
+                    </span>
                     {f.mounted && (
                       <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
                         已挂载
@@ -492,8 +536,8 @@ export function BrowseSection({
                 </div>
               ))}
               {browse.files.length > 0 && (
-                <div className="mt-1 rounded-lg border bg-muted/30 px-3 py-1.5">
-                  <p className="py-1 text-[11px] text-muted-foreground">
+                <div className="px-1 py-1.5">
+                  <p className="px-2 py-2 text-xs text-muted-foreground">
                     文件 {browse.files.length} 个 · 试读不会保存阅读进度
                   </p>
                   {browse.files.slice(0, limit).map((f) => (
@@ -501,14 +545,24 @@ export function BrowseSection({
                       key={f.id}
                       disabled={!f.readable || opening || browsing || importing}
                       onClick={() => void preview(f.id)}
-                      className="flex w-full items-center gap-2 rounded px-1 py-2 text-xs text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground"
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-3 text-sm text-left disabled:text-muted-foreground enabled:hover:bg-accent"
                     >
-                      <FileArchive className="size-3.5 shrink-0 opacity-60" />
-                      <span className="truncate">{f.name}</span>
-                      {(f.size ?? 0) > 0 && (
-                        <span className="ml-auto shrink-0">{fmtSize(f.size ?? 0)}</span>
+                      {/\.pdf$/i.test(f.name) ? (
+                        <FileText className="size-4 shrink-0 text-muted-foreground" />
+                      ) : /\.(jpg|png|jpeg|gif|webp|avif|bmp)$/i.test(f.name) ? (
+                        <FileImage className="size-4 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <FileArchive className="size-4 shrink-0 text-muted-foreground" />
                       )}
-                      {f.readable && <span className="shrink-0 text-primary">试读</span>}
+                      <span title={f.name} className="truncate">
+                        {f.name}
+                      </span>
+                      {(f.size ?? 0) > 0 && (
+                        <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                          {fmtSize(f.size ?? 0)}
+                        </span>
+                      )}
+                      {f.readable && <span className="shrink-0 text-xs text-primary">试读</span>}
                     </button>
                   ))}
                   {browse.files.length > limit && (
@@ -561,50 +615,6 @@ export function BrowseSection({
               </>
             )}
           </div>
-        )}
-        {selected.length ? null : naming ? (
-          <div className="mt-3 flex items-center gap-2">
-            <Input
-              autoFocus
-              className="h-8 text-sm"
-              value={name}
-              disabled={addBusy}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && name.trim() && !addBusy && !browsing) {
-                  onAdd(name.trim(), layout)
-                  setNaming(false)
-                }
-                if (e.key === 'Escape') setNaming(false)
-              }}
-              placeholder="挂载名称"
-            />
-            <LayoutPicker layout={layout} onChange={setLayout} disabled={addBusy} />
-            <Button
-              size="sm"
-              disabled={addBusy || browsing || !name.trim()}
-              onClick={() => {
-                onAdd(name.trim(), layout)
-                setNaming(false)
-              }}
-            >
-              {addBusy ? <Loader2 className="animate-spin" /> : <FolderPlus />}
-              确认挂载
-            </Button>
-            <Button size="sm" variant="ghost" disabled={addBusy} onClick={() => setNaming(false)}>
-              取消
-            </Button>
-          </div>
-        ) : (
-          <Button
-            size="sm"
-            className="mt-3 w-full"
-            disabled={mounted || addBusy || browsing || !browse}
-            onClick={() => setNaming(true)}
-          >
-            <FolderPlus />
-            {mounted ? '当前目录已导入为书库' : addLabel}
-          </Button>
         )}
       </CardBody>
     </Card>
@@ -672,6 +682,9 @@ type ReturnFolder = Omit<PreviewRequest, 'file' | 'name'> & {
 }
 // 仅保留来源历史项的路径，不保存凭据或过时的目录数据。
 let returnFolder: ReturnFolder | undefined
+export function clearReturnFolder() {
+  returnFolder = undefined
+}
 export function useReturnFolder() {
   const { key } = useLocation()
   return returnFolder?.key === key ? returnFolder : undefined
@@ -692,7 +705,11 @@ export function ConnectionCheck({ kind, id }: { kind: SourceKind; id: string }) 
         <span
           role="status"
           className={
-            state === 'online' ? 'text-primary' : state === 'checking' ? '' : 'text-destructive'
+            state === 'online'
+              ? 'text-emerald-700 dark:text-emerald-400'
+              : state === 'checking'
+                ? ''
+                : 'text-destructive'
           }
         >
           {state === 'checking' ? '检测中…' : messages[state]}

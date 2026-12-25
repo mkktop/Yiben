@@ -180,30 +180,32 @@
     await wait(() => location.hash.includes('/library'), '错误空态返回书架')
     assert('错误空态可通过鼠标返回书架', location.hash.includes('/library'))
     location.hash = '/settings'
-    await wait(() => document.body.textContent.includes('数据库备份与恢复'), '设置页')
-    assert(
-      '设置页包含备份、护眼与增强',
-      document.body.textContent.includes('自动备份') &&
-        document.body.textContent.includes('阅读亮度') &&
-        document.body.textContent.includes('自动裁白边')
-    )
+    const settingsNav = () => document.querySelector('nav[aria-label="设置分区"]')
+    await wait(settingsNav, '设置页')
+    const choose = (name) => [...settingsNav().querySelectorAll('button')].find(b => b.textContent === name).click()
+    choose('备份')
+    await wait(() => document.body.textContent.includes('数据库备份与恢复'), '备份分区')
+    assert('仅显示选中的备份分区', document.body.textContent.includes('自动备份') && !document.querySelector('#settings-reading'))
+    choose('阅读')
+    await wait(() => document.body.textContent.includes('阅读亮度'), '阅读分区')
+    assert('阅读分区包含增强', document.body.textContent.includes('自动裁白边'))
     location.hash = '/cloud'
-    await wait(() => document.body.textContent.includes('WebDAV'), 'WebDAV 页面')
-    assert('WebDAV 连接入口可用', !!document.querySelector('input[placeholder*="https://"]'))
+    await wait(() => document.querySelector('[data-connect="webdav"]'), '网盘选择')
     const quick = document.querySelector('nav[aria-label="快速连接网盘"]')
-    assert('115 可添加独立账号', document.body.textContent.includes('添加 115 账号'))
-    const pan = [...quick.querySelectorAll('button')].find((button) => button.textContent === '123 云盘')
+    assert('四种服务均有入口，115 可添加独立账号', quick.querySelectorAll('[data-connect]').length === 4 && quick.querySelector('[data-connect="115"]'))
+    const pan = quick.querySelector('[data-connect="123"]')
     pan.click()
     await wait(() => document.activeElement?.getAttribute('aria-label') === '123 云盘账号', '123 云盘跳到登录表单')
     assert('123 云盘密码使用密码输入框', document.querySelector('input[aria-label="123 云盘密码"]')?.type === 'password')
-    const connect = [...document.querySelectorAll('button')].find((button) =>
-      button.textContent.includes('WebDAV / NAS')
-    )
+    ;[...document.querySelectorAll('button')].find(button => button.textContent.includes('返回账号列表')).click()
+    await wait(() => document.querySelector('[data-connect="webdav"]'), '返回账号列表')
+    const connect = document.querySelector('[data-connect="webdav"]')
     connect.click()
     await wait(
       () => document.activeElement?.getAttribute('aria-label') === 'WebDAV 地址',
       'WebDAV 卡片跳到连接表单'
     )
+    assert('WebDAV 连接入口可用', !!document.querySelector('input[placeholder*="https://"]'))
     await delay(400)
     assert(
       'WebDAV 卡片可以进入配置',

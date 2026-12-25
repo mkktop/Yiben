@@ -45,7 +45,7 @@ export function ChapterList({ chapters, currentId, onToggleCompleted }: {
   }
 
   return <div className="space-y-4" data-chapter-list>
-    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-card py-2">
+    {(chapters.length > 1 || searching) && <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-card py-2">
       <Input aria-label="搜索章节" placeholder="搜索话名、话号或卷号…" value={query}
         onChange={(event) => setQuery(event.target.value)} className="min-w-40 flex-1" />
       <Button size="sm" variant="outline" disabled={currentId === null} onClick={locate}>
@@ -56,7 +56,7 @@ export function ChapterList({ chapters, currentId, onToggleCompleted }: {
         <Button size="sm" variant="ghost" disabled={searching || namedGroups.every((group) => collapsed.has(group.key))}
           onClick={() => setCollapsed(new Set(namedGroups.map((group) => group.key)))}>折叠全部</Button>
       </>}
-    </div>
+    </div>}
     {searching && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground" role="status">
       <span>找到 {matches} 话</span><Button size="sm" variant="ghost" onClick={() => setQuery('')}>清空搜索</Button>
     </div>}

@@ -19,6 +19,14 @@
   try {
     location.hash = '/settings'
     await wait(() => document.querySelector('[role="radiogroup"][aria-labelledby="theme-label"]'), '主题卡片')
+    const sidebar = document.querySelector('aside')
+    const width = sidebar.offsetWidth
+    document.querySelector('[aria-label="收起侧栏"]').click()
+    await delay(350)
+    assert('收起侧栏保留无障碍导航并记住选择', sidebar.offsetWidth < width && sidebar.querySelectorAll('a[aria-label]').length === 5 && localStorage.getItem('sidebar-compact') === 'true')
+    document.querySelector('[aria-label="展开侧栏"]').click()
+    await delay(350)
+    assert('还原完整侧栏', sidebar.offsetWidth === width)
     const radios = [...document.querySelectorAll('[role="radio"]')]
     assert('三套主题有明确的单选语义', radios.length === 3 && radios.filter((item) => item.getAttribute('aria-checked') === 'true').length === 1)
     const previews = [...document.querySelectorAll('.theme-preview')]
@@ -60,8 +68,15 @@
     document.querySelector('h1').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
     await delay(60)
     assert('点击外部关闭主题菜单', !document.querySelector('[role="menu"]'))
+    assert('主题卡片位于可视区域且互不重叠', radios.every((item, index) => {
+      const rect = item.getBoundingClientRect()
+      return rect.width > 150 && rect.right <= innerWidth && (!index || rect.left >= radios[index - 1].getBoundingClientRect().right)
+    }))
+    const nav = document.querySelector('nav[aria-label="设置分区"]')
+    nav.querySelectorAll('button')[1].click()
+    await wait(() => document.querySelector('#settings-reading fieldset'), '打开阅读设置')
     const switches = [...document.querySelectorAll('[role="switch"]')]
-    assert('设置开关有可访问名称', switches.every((item) => item.getAttribute('aria-label') || item.getAttribute('aria-labelledby')))
+    assert('设置开关有可访问名称', switches.length > 0 && switches.every((item) => item.getAttribute('aria-label') || item.getAttribute('aria-labelledby')))
     await wait(() => !document.querySelector('#settings-reading fieldset').disabled, '阅读默认值加载')
     const originalDefaults = await window.yudu.reader.getDefaults()
     const modes = [...document.querySelector('[role="group"][aria-label="翻页模式"]').querySelectorAll('button')]
@@ -74,18 +89,16 @@
     fits[['width', 'height', 'original'].indexOf(originalDefaults.fit ?? 'height')].click()
     await wait(async () => { const prefs = await window.yudu.reader.getDefaults(); return prefs.mode === (originalDefaults.mode ?? 'single') && prefs.fit === (originalDefaults.fit ?? 'height') }, '恢复隔离默认值')
     assert('控件色彩跟随主题', getComputedStyle(document.documentElement).colorScheme === 'light')
-    assert('主题卡片位于可视区域且互不重叠', radios.every((item, index) => {
-      const rect = item.getBoundingClientRect()
-      return rect.width > 150 && rect.right <= innerWidth && (!index || rect.left >= radios[index - 1].getBoundingClientRect().right)
-    }))
-    const nav = document.querySelector('nav[aria-label="设置分区"]')
     const backupJump = [...nav.querySelectorAll('button')].find((item) => item.textContent === '备份')
     backupJump.click()
     await delay(900)
-    assert('长设置页可直达备份且标题不被分区导航挡住', document.querySelector('#settings-backup').getBoundingClientRect().top >= nav.getBoundingClientRect().bottom && document.querySelector('#settings-backup').getBoundingClientRect().top < innerHeight / 2)
+    assert('设置页可直达备份且标题不被分区导航挡住', document.querySelector('#settings-backup').getBoundingClientRect().top >= nav.getBoundingClientRect().bottom && document.querySelector('#settings-backup').getBoundingClientRect().top < innerHeight / 2)
     nav.querySelector('button').click()
     await delay(900)
-    assert('分区导航能返回主题选择', radios[0].getBoundingClientRect().top < innerHeight / 2)
+    assert('分区导航能返回主题选择', document.querySelector('#settings-appearance [role="radio"]').getBoundingClientRect().top < innerHeight / 2)
+    document.querySelector('[aria-label="版本与更新"]').click()
+    await wait(() => document.querySelector('#settings-update'), '版本入口直达更新分区')
+    assert('更新分区独立展示', !document.querySelector('#settings-appearance'))
     return { success: true, checks }
   } catch (error) {
     return { success: false, error: String(error), checks, route: location.hash, text: document.body.textContent.slice(0, 1200) }

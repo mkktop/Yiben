@@ -173,6 +173,7 @@ export interface ScanProgress {
   title?: string
 }
 
+export type SeriesSort = 'title' | 'read' | 'recent'
 export type SeriesFilter = 'all' | 'unread' | 'reading' | 'completed' | 'read' | 'recent'
 
 /** 虚拟书架（用户自建的分组，独立于物理书库） */

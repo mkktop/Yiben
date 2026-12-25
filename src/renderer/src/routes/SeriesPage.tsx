@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -450,6 +450,36 @@ function PrefetchButton({
   )
 }
 
+/** 短简介直接读完，长简介按实际行数显示展开入口。 */
+function Synopsis({ text }: { text: string }) {
+  const paragraph = useRef<HTMLParagraphElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [clipped, setClipped] = useState(false)
+  useEffect(() => {
+    const node = paragraph.current
+    if (!node || expanded) return
+    const observer = new ResizeObserver(() => setClipped(node.scrollHeight > node.clientHeight + 1))
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [expanded, text])
+  return (
+    <div className="mt-3 max-w-prose text-sm leading-relaxed text-muted-foreground">
+      <p ref={paragraph} className={cn('break-words whitespace-pre-line', !expanded && 'line-clamp-2')}>
+        {text}
+      </p>
+      {(clipped || expanded) && (
+        <button
+          className="mt-1 text-xs text-primary hover:underline"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? '收起简介' : '展开简介'}
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function SeriesPage() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -566,7 +596,7 @@ export function SeriesPage() {
           <div className="absolute inset-0 bg-gradient-to-r from-transparent to-card" />
         </div>
         <div className="relative flex items-start gap-6">
-          <div className="w-36 shrink-0 sm:w-40">
+          <div className="w-40 shrink-0 lg:w-44">
             <CoverImage
               seriesId={series.id}
               title={series.title}
@@ -579,19 +609,17 @@ export function SeriesPage() {
               }
             />
           </div>
-          <div className="min-w-0 flex-1 py-1">
-            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>漫画系列</span>
-              {series.status && (
-                <span className="rounded-full border border-primary/20 bg-primary/10 px-2.5 py-0.5 font-medium text-primary">
-                  {series.status}
-                </span>
-              )}
-            </div>
+          <div className="min-w-0 flex-1 self-center py-1">
+            {series.status && (
+              <span className="mb-2 inline-block rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
+                {series.status}
+              </span>
+            )}
             <h1 className="break-words font-serif text-2xl leading-tight font-semibold text-foreground lg:text-3xl">
               {series.title}
             </h1>
-            <p className="mt-2 break-words text-sm text-muted-foreground">{series.author || '作者暂无信息'}</p>
+            {series.author && <p className="mt-2 break-words text-sm text-muted-foreground">{series.author}</p>}
+            {series.description && <Synopsis key={series.id} text={series.description} />}
 
             <div className="mt-5 max-w-sm" data-series-progress>
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
@@ -663,17 +691,13 @@ export function SeriesPage() {
                   编辑信息
                 </Button>
                 <SeriesMaintenance series={series} local={!isCloud} entry="metadata" />
+                {isCloud && <PrefetchButton seriesId={series.id} total={totalChapters} />}
               </div>
               {(series.year || series.language) && (
                 <dl className="grid grid-cols-2 gap-3 text-xs">
                   {series.year && <div><dt className="text-muted-foreground">年份</dt><dd className="mt-1">{series.year}</dd></div>}
                   {series.language && <div><dt className="text-muted-foreground">语言</dt><dd className="mt-1 break-words">{LANG_NAMES[series.language] ?? series.language}</dd></div>}
                 </dl>
-              )}
-              {series.description ? (
-                <p className="break-words whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{series.description}</p>
-              ) : (
-                <p className="text-xs text-muted-foreground">暂无简介，可通过编辑信息或在线元数据补充。</p>
               )}
               {tags.length > 0 && (
                 <div>
@@ -709,8 +733,8 @@ export function SeriesPage() {
             </CardBody>
           </Card>
 
-          <Card>
-            <CardHeader title="系列管理" />
+          <details className="rounded-xl border bg-card">
+            <summary className="cursor-pointer px-5 py-4 text-sm font-medium text-muted-foreground hover:text-foreground">系列管理</summary>
             <CardBody className="space-y-4">
               <div className="flex flex-wrap gap-1.5">
                 {!isCloud && (
@@ -736,7 +760,6 @@ export function SeriesPage() {
                   全部已读
                 </Button>
               </div>
-              {isCloud && <PrefetchButton seriesId={series.id} total={totalChapters} />}
               <div className="space-y-3 border-t border-border/60 pt-4">
                 <div className="flex flex-wrap gap-1.5">
                   <Button
@@ -773,7 +796,7 @@ export function SeriesPage() {
                 <p className="text-xs leading-relaxed text-muted-foreground">管理操作不修改漫画原文件。</p>
               </div>
             </CardBody>
-          </Card>
+          </details>
         </aside>
       </div>
 

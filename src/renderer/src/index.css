@@ -442,3 +442,17 @@
     animation: shimmer 1.8s linear infinite;
   }
 }
+
+/* 带图标的紧凑选择器，保留原生键盘与读屏操作。 */
+.picker {
+  @apply inline-flex items-center gap-2 rounded-lg border bg-card pl-3 pr-2 text-[13px] focus-within:ring-2 focus-within:ring-ring/40;
+}
+.picker svg { @apply size-4 shrink-0 text-muted-foreground; }
+.picker select { @apply h-8 max-w-36 cursor-pointer truncate bg-card pr-1 outline-none; }
+button:enabled { cursor:pointer }
+.source-choice {
+  @apply flex w-full items-center gap-4 rounded-xl border bg-card p-5 text-left shadow-xs transition hover:border-primary/40 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-ring;
+}
+.source-choice small { @apply mt-1 block text-[13px] text-muted-foreground; }
+.source-icon { @apply grid size-11 shrink-0 place-items-center rounded-xl; }
+.source-icon svg { @apply size-5; }

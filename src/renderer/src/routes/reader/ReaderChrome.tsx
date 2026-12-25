@@ -30,6 +30,7 @@ interface NeighborChapter {
 }
 
 export interface ReaderChromeProps {
+  tools: ReactNode
   /** 页码指示/跳页的归属话：条漫跨话软切换后是拼接话 id（路由话 id 不变） */
   positionChapterId: number
   /** fit/rotate/rtl 按钮改动按系列落盘需要 */
@@ -74,6 +75,7 @@ const MODES: Array<{ key: ReaderMode; label: string; icon: LucideIcon }> = [
  * 页码/进度条/缩略图条由下面几个自订阅小组件各自更新。
  */
 export const ReaderChrome = memo(function ReaderChrome({
+  tools,
   positionChapterId,
   seriesId,
   seriesTitle,
@@ -216,14 +218,13 @@ export const ReaderChrome = memo(function ReaderChrome({
         <WindowControls />
       </div>
 
-      {/* 模式切换（左下悬浮毛玻璃） */}
-      {canThumbnail ? (
-        <div
-          className={cn(
-            'absolute bottom-3 left-3 z-20 flex gap-1 rounded-xl border border-border/50 bg-background/80 p-1 shadow-lg backdrop-blur-md transition-opacity duration-300',
-            immersive ? 'pointer-events-none opacity-0' : 'opacity-100'
-          )}
-        >
+      {/* 阅读模式与护眼、全览共用底栏，显示缩略图时让出底部空间。 */}
+      <div className={cn(
+        'absolute left-3 z-20 flex items-center gap-1 rounded-xl border border-border/50 bg-background/90 p-1 text-foreground shadow-lg backdrop-blur-md transition-opacity duration-300',
+        showThumbs && canThumbnail ? 'bottom-33' : 'bottom-3',
+        immersive && 'pointer-events-none opacity-0'
+      )}>
+        {canThumbnail ? <>
           {MODES.map((m) => (
             <button
               key={m.key}
@@ -241,12 +242,9 @@ export const ReaderChrome = memo(function ReaderChrome({
               {m.label}
             </button>
           ))}
-        </div>
-      ) : (
-        <div className={cn('pointer-events-none absolute bottom-3 left-3 z-20 rounded-xl border border-white/10 bg-black/60 px-3 py-2 text-xs text-white/70 transition-opacity', immersive && 'opacity-0')}>
-          PDF · 连续阅读
-        </div>
-      )}
+        </> : <span className="px-3 py-2 text-xs text-muted-foreground">PDF · 连续阅读</span>}
+        {tools}
+      </div>
 
       {/* 底部进度条 + 缩略图条（均自订阅 page/pageCount）；末屏不插卡片，翻页/点击直接跨话 */}
       <ProgressStrip />
@@ -286,16 +284,11 @@ export const ReaderChrome = memo(function ReaderChrome({
           onClick={onHintClose}
         >
           {hint.kind === 'direction' ? (
-            <div className="hint-pop pointer-events-auto flex flex-col items-center gap-2 rounded-xl border border-border/50 bg-background/80 px-8 py-5 text-foreground shadow-lg backdrop-blur-md">
-              <div className={cn('flex items-center gap-1 text-primary', hint.rtl && 'scale-x-[-1]')}>
-                <span className="text-2xl leading-none">→</span>
-                <span className="text-2xl leading-none">📖</span>
-              </div>
-              <p className="text-sm font-medium">
-                翻页方向：{hint.rtl ? '从右往左（日漫）' : '从左往右（西漫）'}
-              </p>
-              <p className="text-xs text-muted-foreground">点击两侧区域跟随阅读方向，D 键可切换</p>
-            </div>
+            <button className="hint-pop pointer-events-auto flex items-center gap-3 rounded-xl border border-border/50 bg-background/90 px-4 py-2.5 text-sm text-foreground shadow-lg backdrop-blur-md">
+              <ArrowLeft className={cn('size-4 text-primary', !hint.rtl && 'rotate-180')} />
+              {hint.rtl ? '从右往左翻页' : '从左往右翻页'}
+              <span className="text-xs text-muted-foreground">按 D 切换方向</span>
+            </button>
           ) : (
             <div className="hint-pop pointer-events-auto rounded-xl border border-border/50 bg-background/80 px-5 py-2.5 text-sm text-foreground shadow-lg backdrop-blur-md">
               {hint.text}

@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -1186,36 +1187,28 @@ export function SettingsPage() {
     { id: 'diagnose', label: '诊断', content: <DiagnoseSection /> },
     { id: 'update', label: '更新', content: <UpdateSection /> }
   ]
+  const [params, setParams] = useSearchParams()
+  const active = sections.find((section) => section.id === params.get('tab')) ?? sections[0]
+  useEffect(() => {
+    document.querySelector('main')?.scrollTo(0, 0)
+  }, [active.id])
   return (
-    <div className="mx-auto max-w-[1400px] space-y-6 p-8">
-      <header>
-        <h1 className="font-serif text-2xl font-semibold">设置</h1>
-        <p className="mt-1 text-sm text-muted-foreground">按你的阅读习惯，布置自己的书房</p>
-      </header>
-      <nav
-        aria-label="设置分区"
-        className="sticky top-0 z-10 flex flex-wrap gap-1 rounded-xl border border-border/60 bg-background/95 p-1.5 shadow-xs backdrop-blur-md"
-      >
+    <div className="mx-auto max-w-[1200px] space-y-5 p-6 lg:p-8">
+      <h1 className="font-serif text-2xl font-semibold">设置</h1>
+      <nav aria-label="设置分区" className="sticky top-0 z-10 flex flex-wrap gap-1 rounded-xl border bg-card p-1 shadow-xs">
         {sections.map((section) => (
           <button
             type="button"
             key={section.id}
-            onClick={() =>
-              document
-                .getElementById(`settings-${section.id}`)
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-            }
-            className="rounded-lg px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            aria-pressed={active.id === section.id}
+            onClick={() => setParams({ tab: section.id }, { replace: true })}
+            className="flex-1 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-primary/10 aria-pressed:text-primary"
           >
             {section.label}
           </button>
         ))}
       </nav>
-      {sections.map((section) => (
-        <div key={section.id} id={`settings-${section.id}`} className="scroll-mt-16">
-          {section.content}
-        </div>
-      ))}
+      <div id={'settings-' + active.id} key={active.id}>{active.content}</div>
     </div>
   )
 }

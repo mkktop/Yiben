@@ -215,6 +215,24 @@ describe('deleteChaptersNotIn（返回被删章节 id）', () => {
 })
 
 describe('listSeries（元数据编辑后不被扫描覆盖的前提字段存在）', () => {
+  it('书架排序与阅读筛选可组合，兼容旧版排序入口', () => {
+    const a = seedSeries('Sort A', ['first'])
+    const b = seedSeries('Sort B', ['second'])
+    const c = seedSeries('Sort C', ['third'])
+    for (const [id, time] of [[a, 20], [b, 30]]) {
+      const [chapter] = chapterIds(id)
+      saveProgress(chapter, 1, false)
+      touch(chapter, time)
+    }
+    const ids = (options: Parameters<typeof listSeries>[0]) =>
+      listSeries(options).map(row => row.id).filter(id => [a, b, c].includes(id))
+    expect(ids({ sort: 'read' })).toEqual([b, a, c])
+    expect(ids({ filter: 'read' })).toEqual([b, a]) // 旧筛选只显示有阅读记录的作品
+    expect(ids({ filter: 'reading', sort: 'title' })).toEqual([a, b])
+    expect(ids({ filter: 'reading', sort: 'recent' })).toEqual([b, a])
+    expect(ids({ filter: 'unread', sort: 'read' })).toEqual([c])
+  })
+
   it('meta_edited 打标后系列仍在列表中', () => {
     const id = seedSeries('可见性', ['v1'])
     updateSeriesMeta(id, { title: '可见性改' })
