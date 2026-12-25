@@ -146,19 +146,23 @@ export function CloudPage() {
           setEntered('115')
         }}
       />
-      <div id="webdav-section" className="mx-auto max-w-[1400px] px-8 pb-8">
-        <PanCard
-          key={id123}
-          account={status123}
-          accounts={accounts123}
-          select={setId123}
-          reload={other.reload}
-          enter={(value) => {
-            setManage(value)
-            setEntered('123')
-          }}
-        />
-        <WebDavSection />
+      <div className="mx-auto max-w-[1400px] px-8 pb-8">
+        <div id="pan123-section">
+          <PanCard
+            key={id123}
+            account={status123}
+            accounts={accounts123}
+            select={setId123}
+            reload={other.reload}
+            enter={(value) => {
+              setManage(value)
+              setEntered('123')
+            }}
+          />
+        </div>
+        <div id="webdav-section">
+          <WebDavSection />
+        </div>
       </div>
     </div>
   )
@@ -312,6 +316,13 @@ function QrLoginPanel({
 
 // ---------- 第 1 层：网盘列表 ----------
 
+function focusConnection(section: string, label: string): void {
+  const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)
+  const target = input ?? document.getElementById(section)
+  target?.scrollIntoView({ block: 'center' })
+  input?.focus({ preventScroll: true })
+}
+
 function DriveList({
   accounts115,
   select115,
@@ -399,6 +410,40 @@ function DriveList({
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-6 p-8">
+      <nav aria-label="快速连接网盘" className="flex flex-wrap items-center gap-2">
+        <span className="mr-1 text-xs text-muted-foreground">快速连接</span>
+        {!status.loggedIn && (
+          <Button size="sm" variant="outline" onClick={() => setQr189Open(true)}>
+            天翼扫码
+          </Button>
+        )}
+        {!status115.loggedIn && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setQr115Open(true)
+              document.getElementById('drive115-section')?.scrollIntoView({ block: 'center' })
+            }}
+          >
+            115 扫码
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => focusConnection('pan123-section', '123 云盘账号')}
+        >
+          123 云盘
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => focusConnection('webdav-section', 'WebDAV 地址')}
+        >
+          WebDAV / NAS
+        </Button>
+      </nav>
       {/* 已连接 / 待连接的网盘 */}
       <Card>
         <CardHeader
@@ -508,7 +553,7 @@ function DriveList({
         <CardHeader
           title={
             <span className="flex items-center gap-2">
-              115 网盘
+              <span id="drive115-section">115 网盘</span>
               <KindBadge kind="115" />
             </span>
           }

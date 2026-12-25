@@ -190,6 +190,12 @@
     location.hash = '/cloud'
     await wait(() => document.body.textContent.includes('WebDAV'), 'WebDAV 页面')
     assert('WebDAV 连接入口可用', !!document.querySelector('input[placeholder*="https://"]'))
+    const quick = document.querySelector('nav[aria-label="快速连接网盘"]')
+    assert('115 可添加独立账号', document.body.textContent.includes('添加 115 账号'))
+    const pan = [...quick.querySelectorAll('button')].find((button) => button.textContent === '123 云盘')
+    pan.click()
+    await wait(() => document.activeElement?.getAttribute('aria-label') === '123 云盘账号', '123 云盘跳到登录表单')
+    assert('123 云盘密码使用密码输入框', document.querySelector('input[aria-label="123 云盘密码"]')?.type === 'password')
     const connect = [...document.querySelectorAll('button')].find((button) =>
       button.textContent.includes('WebDAV / NAS')
     )
