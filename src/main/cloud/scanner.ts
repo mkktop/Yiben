@@ -1,3 +1,4 @@
+import { waitForReader } from './activity'
 import { join } from 'path'
 import {
   deleteChaptersNotIn,
@@ -85,12 +86,13 @@ export async function scanCloudLibrary(
     onProgress?.({ libraryId, current, total, title, phase: 'reading' })
   progress(0, 0, '正在读取云端目录')
   options?.signal?.throwIfAborted()
+  await waitForReader(options?.signal)
   const root = await listAll(cloudFolderId)
   options?.signal?.throwIfAborted()
   const dirs = root.filter((e) => e.isDir)
   const archives = root.filter(isArchive)
   // 新账号与家庭空间隔离，旧挂载沿用原路径，避免重建时丢失进度。
-  const prefix = lib?.source_id != null && scheme === 'cloud189' ? `lib${libraryId}-` : ''
+  const prefix = lib?.source_id != null && ['cloud189', 'cloud115', 'cloud123'].includes(scheme) ? `lib${libraryId}-` : ''
   const rootPath = `${scheme}://${prefix}${cloudFolderId}`
   const cacheDir = deps.cacheDir()
   const folderPath = (e: CloudEntry): string => join(cacheDir, `f-${prefix}${e.id}`)
@@ -115,6 +117,7 @@ export async function scanCloudLibrary(
       reused++
       continue
     }
+    await waitForReader(options?.signal)
     const children = await listAll(dir.id)
     options?.signal?.throwIfAborted()
     const images = children.filter(isImage)
@@ -145,6 +148,7 @@ export async function scanCloudLibrary(
       }
       if (subs.length > 2)
         progress(i, dirs.length, `${dir.name} · 检查章节 ${index + 1}/${subs.length}`)
+      await waitForReader(options?.signal)
       const entries = await listAll(sub.id)
       options?.signal?.throwIfAborted()
       const pictures = entries.filter(isImage)

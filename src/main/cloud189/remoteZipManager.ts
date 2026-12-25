@@ -16,7 +16,8 @@ const cache = new Map<number, RemoteZip>()
 export async function getRemoteZip(
   chapterId: number,
   resolveUrl: () => Promise<string>,
-  expectedSize: number
+  expectedSize: number,
+  headers?: Record<string, string>
 ): Promise<RemoteZip> {
   const hit = cache.get(chapterId)
   if (hit) {
@@ -30,7 +31,7 @@ export async function getRemoteZip(
   let url = await resolveUrl()
   const zip = await RemoteZip.create(
     expectedSize,
-    (start, end) => rangeFetch(url, start, end),
+    (start, end) => rangeFetch(url, start, end, headers),
     async () => {
       url = await resolveUrl()
     }

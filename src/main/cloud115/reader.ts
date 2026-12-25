@@ -1,6 +1,6 @@
 import { readFile } from 'fs/promises'
-import { join } from 'path'
-import { getChapter, getChapterPageFile, updateChapterPageCount } from '../db'
+import { join, dirname } from 'path'
+import { getChapter, getChapterSource, getChapterPageFile, updateChapterPageCount } from '../db'
 import type { ChapterRow } from '../db'
 import { getDriver, withDriver } from '../archives'
 import { RangeUnsupportedError } from '../archives/remoteZip'
@@ -9,14 +9,41 @@ import { ensureCached } from '../cloud189/cache'
 import { broadcast } from '../events'
 import { archiveKindOf, sanitizeFileName } from '../util/paths'
 import { isCompleteFile } from '../util/cachedFile'
-import { cloud115CacheDir, cloud115DownloadUrl } from './client'
+import { session115 } from './client'
+import { panSession } from '../cloud123/client'
 import type { EnsureResult } from '../cloud189/ensure'
 
-/** 115 网盘文件 id 即 pickcode，直链解析统一走这里 */
-const resolve115Url = (pickcode: string): Promise<string> => cloud115DownloadUrl(pickcode)
+// 同一次下载或远程 ZIP 的地址与请求头一起刷新，避免在多个账号之间复用。
+function transfer(chapterId: number) {
+  const source = getChapterSource(chapterId)
+  const id = source?.sourceId ?? ''
+  if (source?.libraryKind === '123') {
+    const headers: Record<string, string> = {}
+    return {
+      headers,
+      resolve: async (file: string) => {
+        const link = await panSession(id).download(file)
+        Object.assign(headers, link.headers)
+        return link.url
+      },
+      report: (err: unknown) =>
+        /123 云盘未登录|123 云盘登录已失效/.test(String(err)) ? ('session' as const) : null
+    }
+  }
+  const session = session115(id)
+  return { headers: undefined, resolve: session.cloud115DownloadUrl, report: session.noteApiError }
+}
+function remote(ch: ChapterRow, file: string) {
+  const { headers, resolve } = transfer(ch.id)
+  return getRemoteZip(ch.id, () => resolve(file), ch.size, headers)
+}
+function download(ch: ChapterRow, file: string, path: string, size: number, signal?: AbortSignal) {
+  const { headers, resolve, report } = transfer(ch.id)
+  return ensureCached(file, undefined, path, size, undefined, signal, resolve, headers, report)
+}
 
 /**
- * 确保某一页可读（115 章节）：
+ * 确保某一页可读（115 与 123 云盘）：
  *  - 散图章节：按页下载（只取当前页，页映射在扫描时入库）
  *  - zip 压缩包：直链支持 Range 时远程直读（零下载秒开），失败回退整包下载
  *  - 其他压缩包 / PDF：整包下载；PDF 页数由渲染进程回填
@@ -34,13 +61,11 @@ export async function ensure115ChapterPage(
     if (!page) throw new Error(`页码越界：${pageIndex}`)
     // 网盘侧文件名不可信：清洗后才允许 join 进缓存子目录（防 \ 分隔符/.. 逃逸）
     const dest = join(
-      cloud115CacheDir(),
+      dirname(ch.path),
       `f-${chapterId}`,
       `${String(pageIndex).padStart(5, '0')}-${sanitizeFileName(page.name)}`
     )
-    await ensureCached(page.file_id, undefined, dest, page.size, undefined, signal, (id) =>
-      cloud115DownloadUrl(id)
-    )
+    await download(ch, page.file_id, dest, page.size, signal)
     return { chapterId, path: dest, kind: 'file', pageCount: ch.page_count }
   }
 
@@ -50,7 +75,7 @@ export async function ensure115ChapterPage(
       // 云端 zip：探测 Range 直读，失败（不支持/目录解析不出）回退整包下载
       if (archiveKindOf(ch.path) === 'zip') {
         try {
-          const zip = await getRemoteZip(chapterId, () => resolve115Url(pickcode), ch.size)
+          const zip = await remote(ch, pickcode)
           let pageCount = ch.page_count
           if (pageCount === 0 && zip.pageCount > 0) {
             pageCount = zip.pageCount
@@ -70,9 +95,7 @@ export async function ensure115ChapterPage(
           }
         }
       }
-      await ensureCached(pickcode, undefined, ch.path, ch.size, undefined, signal, (id) =>
-        cloud115DownloadUrl(id)
-      )
+      await download(ch, pickcode, ch.path, ch.size, signal)
     }
     return { chapterId, path: ch.path, kind: ch.kind, pageCount: await backfillPageCount(ch) }
   }
@@ -87,9 +110,7 @@ export async function ensure115LocalPath(chapterId: number, signal?: AbortSignal
   if (await isCompleteFile(ch.path, ch.size)) return ch.path
   if (ch.cloud_file_id) {
     const pickcode = ch.cloud_file_id
-    await ensureCached(pickcode, undefined, ch.path, ch.size, undefined, signal, (id) =>
-      cloud115DownloadUrl(id)
-    )
+    await download(ch, pickcode, ch.path, ch.size, signal)
     return ch.path
   }
   const result = await ensure115ChapterPage(chapterId, 0, signal)
@@ -103,7 +124,7 @@ export async function read115EnsuredPage(result: EnsureResult, pageIndex: number
     const ch = getChapter(result.chapterId)
     if (!ch?.cloud_file_id) throw new Error(`章节缺少云端文件 id：${result.chapterId}`)
     const pickcode = ch.cloud_file_id
-    const zip = await getRemoteZip(result.chapterId, () => resolve115Url(pickcode), ch.size)
+    const zip = await remote(ch, pickcode)
     return zip.readPage(pageIndex)
   }
   const driver = await getDriver(result.path, result.kind === 'folder')

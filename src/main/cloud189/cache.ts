@@ -5,6 +5,7 @@ import { Readable } from 'stream'
 import { pipeline } from 'stream/promises'
 import { basename, dirname, join, relative, isAbsolute } from 'path'
 import { cloudCacheDir, cloudDownloadUrl, noteCloudError } from './client'
+import { panCacheDir } from '../cloud123/client'
 import { cloud115CacheDir } from '../cloud115/client'
 import { webdavCacheRoot } from '../webdav/client'
 import { getSetting } from '../settings'
@@ -57,27 +58,39 @@ export function withCacheMaintenance<T>(fn: () => Promise<T>): Promise<T> {
   return task
 }
 
-function protectedPaths(): string[] {
+function protectedPaths(): Set<string> {
   const pinned = new Set(getSetting<number[]>('offlinePinnedSeries', []))
   // 从当前章节归属重新计算：保护之后的增量扫描、系列合并也要覆盖新增文件。
-  return cloudChapterRows()
-    .filter((row) => pinned.has(row.seriesId))
-    .map((row) =>
-      row.kind === 'cfolder' ? join(dirname(row.path), `f-${row.chapterId}`) : row.path
-    )
-    .filter((path) =>
-      cloudCacheRoots().some((root) => {
-        const rel = relative(root, path)
-        return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
-      })
-    )
+  if (!pinned.size) return new Set()
+  const dirs = cloudCacheRoots()
+  return new Set(
+    cloudChapterRows()
+      .filter((row) => pinned.has(row.seriesId))
+      .map((row) =>
+        row.kind === 'cfolder' ? join(dirname(row.path), `f-${row.chapterId}`) : row.path
+      )
+      .filter((path) =>
+        dirs.some((root) => {
+          const rel = relative(root, path)
+          return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+        })
+      )
+      .map(cacheKey)
+  )
 }
 
-function protectedPath(path: string, roots: string[]): boolean {
-  return roots.some((root) => {
-    const rel = relative(root, path)
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-  })
+function cacheKey(path: string): string {
+  return process.platform === 'win32' ? path.replaceAll('/', '\\').toLowerCase() : path
+}
+function protectedPath(path: string, roots: Set<string>): boolean {
+  if (!roots.size) return false
+  let current = cacheKey(path)
+  while (!roots.has(current)) {
+    const parent = dirname(current)
+    if (parent === current) return false
+    current = parent
+  }
+  return true
 }
 
 /** 全局并发下载上限：快速翻页/预取时不会同时开几十条连接挤爆带宽（与预载前向窗口 5 页对齐） */
@@ -426,9 +439,9 @@ async function download(
   return destPath
 }
 
-/** 云端缓存根目录（天翼 + 115，共用一套容量上限与 LRU 索引） */
+/** 所有网盘共用一套容量上限与 LRU 索引 */
 export function cloudCacheRoots(): string[] {
-  return [cloudCacheDir(), cloud115CacheDir(), webdavCacheRoot()]
+  return [cloudCacheDir(), cloud115CacheDir(), panCacheDir(), webdavCacheRoot()]
 }
 
 /** 启动清扫崩溃/强杀残留的半成品文件（cacheStats 与 evict 都看不见它们） */
@@ -457,7 +470,20 @@ export async function cleanupPartFiles(): Promise<void> {
   }
 }
 
-export async function cacheStats(): Promise<{ totalBytes: number; files: number }> {
+export const cacheStats = () => measureCache(false)
+export function clearTemporaryCache(): Promise<number> {
+  return withCacheMaintenance(async () => {
+    const result = await measureCache(true)
+    await pruneIndex()
+    return result.temporaryBytes
+  })
+}
+
+async function measureCache(clear: boolean) {
+  const protectedRoots = protectedPaths()
+  let protectedBytes = 0,
+    temporaryBytes = 0,
+    temporaryFiles = 0
   let totalBytes = 0
   let files = 0
   for (const root of cloudCacheRoots()) {
@@ -484,7 +510,15 @@ export async function cacheStats(): Promise<{ totalBytes: number; files: number 
           continue
         }
         try {
-          totalBytes += (await stat(longPath(path))).size
+          if (!entry.isFile()) continue
+          const size = (await stat(longPath(path))).size
+          if (protectedPath(path, protectedRoots)) protectedBytes += size
+          else {
+            if (clear) await rm(longPath(path))
+            temporaryBytes += size
+            temporaryFiles++
+          }
+          totalBytes += size
           files++
         } catch {
           /* ignore */
@@ -493,5 +527,5 @@ export async function cacheStats(): Promise<{ totalBytes: number; files: number 
     }
     await walk(root)
   }
-  return { totalBytes, files }
+  return { totalBytes, files, protectedBytes, temporaryBytes, temporaryFiles }
 }

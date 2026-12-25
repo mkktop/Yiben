@@ -20,6 +20,11 @@ const remote = new Map<
   number,
   { zip: RemoteZip; size: number; fileId: string | null | undefined }
 >()
+export function dropWebDavZip(id: number): void {
+  const zip = remote.get(id)?.zip
+  remote.delete(id)
+  void zip?.close().catch(() => {})
+}
 async function rangeZip(id: number): Promise<RemoteZip> {
   const chapter = getChapter(id)!
   const hit = remote.get(id)

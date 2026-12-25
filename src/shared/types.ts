@@ -14,6 +14,18 @@ export interface ScanResult {
   reused: number
 }
 
+export type DriveKind = '115' | '123'
+export type SourceKind = DriveKind | 'cloud189' | 'webdav'
+export interface PreviewRequest {
+  kind: SourceKind
+  sourceId: string
+  folder: string
+  name: string
+  familyId?: string
+  file?: string
+}
+export type ConnectionState = 'online' | 'expired' | 'offline' | 'timeout' | 'limited'
+
 export interface CloudAccount extends CloudStatus {
   id: string
 }
@@ -61,6 +73,7 @@ export interface MetadataCandidate {
 }
 
 export interface CloudEntryLite {
+  readable?: boolean
   id: string
   name: string
   size?: number
@@ -147,6 +160,7 @@ export interface ContinueItem {
 }
 
 export interface ReaderChapterInfo {
+  preview?: boolean
   chapter: Chapter & { series_title: string }
   progress: { chapter_id: number; page: number; completed: number; updated_at: number } | null
 }
@@ -248,12 +262,12 @@ export interface CloudNotice {
   kind: 'session' | 'ratelimit'
   message: string
   /** 哪家网盘发出的通知，重连成功后按它精确清除对应提示 */
-  provider?: 'cloud189' | '115'
+  provider?: 'cloud189' | DriveKind
 }
 
 /** 显式登录/登出导致的会话状态变化（启动时的静默恢复不推送） */
 export interface CloudSessionEvent {
-  provider: 'cloud189' | '115'
+  provider: 'cloud189' | DriveKind
   loggedIn: boolean
 }
 

@@ -237,9 +237,9 @@ export function ReaderPage() {
     (id: number, atPage1based?: number) => {
       // flush 由卸载兜底；先清 init 标记让新章节重新初始化
       flush()
-      navigate(atPage1based != null ? `/reader/${id}?p=${atPage1based}` : `/reader/${id}`)
+      navigate(atPage1based != null ? `/reader/${id}?p=${atPage1based}` : `/reader/${id}`, { replace: !!info?.preview })
     },
-    [navigate, flush]
+    [navigate, flush, info?.preview]
   )
 
   /** 越界感知的下一页：当前屏已含末页时进下一话（双页模式最后一屏可能是两页） */
@@ -366,7 +366,7 @@ export function ReaderPage() {
       }
       if (targetChapterId !== positionId) {
         flush()
-        navigate(`/reader/${targetChapterId}?p=${page0 + 1}`)
+        navigate(`/reader/${targetChapterId}?p=${page0 + 1}`, { replace: !!info?.preview })
         return
       }
       useReaderStore.getState().setPage(page0)

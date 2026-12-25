@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom'
 import { useEffect, useMemo } from 'react'
 import { useScanStore, useDataStore } from '@/stores/data'
 import { useToastStore } from '@/stores/toast'
@@ -14,7 +15,8 @@ const SLOT = 'scan-notice'
  * 失败时主进程会补发 done，所以浮标不会再永久卡住；原因推入全局 Toast（与其他来源堆叠展示）。
  */
 export function ScanIndicator() {
-  const { active, cancellable, current, total, title, notice, setProgress, setNotice } =
+  const { pathname } = useLocation()
+  const { active, remote, cancellable, current, total, title, notice, setProgress, setNotice } =
     useScanStore()
   const bump = useDataStore((s) => s.bump)
   const push = useToastStore((s) => s.push)
@@ -55,6 +57,8 @@ export function ScanIndicator() {
 
   if (notice || !active) return null
 
+  // 阅读期间隐藏已暂停的网盘扫描浮标，避免遮住漫画和翻页键。
+  if (remote && pathname.startsWith('/reader/')) return null
   const pct = total > 0 ? Math.round((current / total) * 100) : 0
 
   return (

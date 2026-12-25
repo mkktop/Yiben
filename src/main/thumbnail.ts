@@ -1,5 +1,6 @@
 import { mkdir, rm, stat } from 'fs/promises'
 import { join } from 'path'
+import { waitForReader } from './cloud/activity'
 import { app } from 'electron'
 import sharp from 'sharp'
 import { withDriver } from './archives'
@@ -87,6 +88,7 @@ export async function generateCloudCover(
 ): Promise<string | null> {
   if (chapter.kind !== 'cfolder' && chapter.size > CLOUD_COVER_MAX_BYTES) return null
   try {
+    await waitForReader()
     const result = await ensureChapterPage(chapter.id, 0)
     const buf = await readEnsuredPage(result, 0)
 

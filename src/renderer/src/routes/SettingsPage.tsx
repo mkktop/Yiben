@@ -88,7 +88,9 @@ function ReaderDefaultsSection() {
   const revision = useRef(0)
 
   useEffect(() => {
-    void window.yudu.reader.getDefaults().then(setDefaults)
+    void window.yudu.reader
+      .getDefaults()
+      .then(setDefaults)
       .catch((cause) => setError(errorMessage(cause)))
       .finally(() => setLoading(false))
   }, [])
@@ -105,19 +107,26 @@ function ReaderDefaultsSection() {
     setSaved(false)
     setSaving(true)
     setError('')
-    void window.yudu.reader.setDefaults(p).then((merged) => {
-      if (request !== revision.current) return
-      setDefaults(merged)
-      setSaved(true)
-    }).catch((cause) => {
-      if (request !== revision.current) return
-      setError(`保存失败：${errorMessage(cause)}`)
-      void window.yudu.reader.getDefaults().then((current) => {
-        if (request === revision.current) setDefaults(current)
-      }).catch(() => {})
-    }).finally(() => {
-      if (request === revision.current) setSaving(false)
-    })
+    void window.yudu.reader
+      .setDefaults(p)
+      .then((merged) => {
+        if (request !== revision.current) return
+        setDefaults(merged)
+        setSaved(true)
+      })
+      .catch((cause) => {
+        if (request !== revision.current) return
+        setError(`保存失败：${errorMessage(cause)}`)
+        void window.yudu.reader
+          .getDefaults()
+          .then((current) => {
+            if (request === revision.current) setDefaults(current)
+          })
+          .catch(() => {})
+      })
+      .finally(() => {
+        if (request === revision.current) setSaving(false)
+      })
   }
 
   const mode = defaults.mode ?? 'single'
@@ -129,39 +138,43 @@ function ReaderDefaultsSection() {
       <CardHeader title="阅读" />
       <CardBody>
         <fieldset disabled={loading} className="space-y-4 disabled:opacity-50">
-        <ChoiceRow
-          label="翻页模式"
-          options={[
-            { key: 'single', label: '单页' },
-            { key: 'double', label: '双页' },
-            { key: 'webtoon', label: '条漫' }
-          ]}
-          value={mode}
-          onChange={(v) => patch({ mode: v as ReaderPrefs['mode'] })}
-        />
-        <ChoiceRow
-          label="页面适配"
-          options={[
-            { key: 'width', label: '适宽' },
-            { key: 'height', label: '适高' },
-            { key: 'original', label: '原始' }
-          ]}
-          value={fit}
-          onChange={(v) => patch({ fit: v as ReaderPrefs['fit'] })}
-        />
-        <ToggleRow
-          title="日漫方向（从右往左）"
-          desc="双页模式按日漫习惯从右往左翻；西漫可关闭"
-          checked={rtl}
-          onChange={(v) => patch({ rtl: v })}
-        />
-        <ReaderAppearance prefs={defaults} onChange={patch} />
+          <ChoiceRow
+            label="翻页模式"
+            options={[
+              { key: 'single', label: '单页' },
+              { key: 'double', label: '双页' },
+              { key: 'webtoon', label: '条漫' }
+            ]}
+            value={mode}
+            onChange={(v) => patch({ mode: v as ReaderPrefs['mode'] })}
+          />
+          <ChoiceRow
+            label="页面适配"
+            options={[
+              { key: 'width', label: '适宽' },
+              { key: 'height', label: '适高' },
+              { key: 'original', label: '原始' }
+            ]}
+            value={fit}
+            onChange={(v) => patch({ fit: v as ReaderPrefs['fit'] })}
+          />
+          <ToggleRow
+            title="日漫方向（从右往左）"
+            desc="双页模式按日漫习惯从右往左翻；西漫可关闭"
+            checked={rtl}
+            onChange={(v) => patch({ rtl: v })}
+          />
+          <ReaderAppearance prefs={defaults} onChange={patch} />
         </fieldset>
         <p className="text-xs text-muted-foreground">
           只影响还没单独设置过的漫画；在阅读器里改过的设置按系列记忆并优先生效。
           {loading ? ' 正在加载…' : saving ? ' 正在保存…' : saved ? ' 已保存 ✓' : ''}
         </p>
-        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
       </CardBody>
     </Card>
   )
@@ -266,7 +279,9 @@ function GeneralSection() {
     void Promise.all([
       window.yudu.config.get('autoRescan').then((v) => setAutoRescan(v !== false)),
       window.yudu.config.get('resumeOnLaunch').then((v) => setResume(v !== false))
-    ]).catch((cause) => setConfigError(errorMessage(cause))).finally(() => setConfigLoading(false))
+    ])
+      .catch((cause) => setConfigError(errorMessage(cause)))
+      .finally(() => setConfigLoading(false))
     void window.yudu.config
       .get('bossKey')
       .then((v) => setBossPref(typeof v === 'string' ? v : ''))
@@ -277,14 +292,22 @@ function GeneralSection() {
       .catch(() => {})
   }, [])
 
-  const saveConfig = (key: string, value: boolean, previous: boolean, apply: (value: boolean) => void): void => {
+  const saveConfig = (
+    key: string,
+    value: boolean,
+    previous: boolean,
+    apply: (value: boolean) => void
+  ): void => {
     apply(value)
     setConfigSaving(true)
     setConfigError('')
-    void window.yudu.config.set(key, value).catch((cause) => {
-      apply(previous)
-      setConfigError(`保存失败：${errorMessage(cause)}`)
-    }).finally(() => setConfigSaving(false))
+    void window.yudu.config
+      .set(key, value)
+      .catch((cause) => {
+        apply(previous)
+        setConfigError(`保存失败：${errorMessage(cause)}`)
+      })
+      .finally(() => setConfigSaving(false))
   }
 
   const applyBossKey = (requested: string): void => {
@@ -365,7 +388,11 @@ function GeneralSection() {
             saveConfig('resumeOnLaunch', v, resume, setResume)
           }}
         />
-        {configError && <p role="alert" className="text-xs text-destructive">{configError}</p>}
+        {configError && (
+          <p role="alert" className="text-xs text-destructive">
+            {configError}
+          </p>
+        )}
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
             <p className="text-sm font-medium">老板键</p>
@@ -484,12 +511,21 @@ function CloudCacheSection() {
   const [capGb, setCapGb] = useState('20')
   const [capDirty, setCapDirty] = useState(false)
   const [capSaved, setCapSaved] = useState(false)
-  const [stats, setStats] = useState<{ totalBytes: number; files: number } | null>(null)
+  const [stats, setStats] = useState<{
+    totalBytes: number
+    files: number
+    temporaryBytes: number
+    temporaryFiles: number
+    protectedBytes: number
+  } | null>(null)
   const [list, setList] = useState<SeriesCache[]>([])
   const [busy, setBusy] = useState(false)
   const [cacheMessage, setCacheMessage] = useState('')
   const [confirmClear, setConfirmClear] = useState<
-    { kind: 'all'; bytes: number; files: number } | { kind: 'series'; series: SeriesCache } | null
+    | { kind: 'all'; bytes: number; files: number }
+    | { kind: 'temporary'; bytes: number; files: number }
+    | { kind: 'series'; series: SeriesCache }
+    | null
   >(null)
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -532,9 +568,12 @@ function CloudCacheSection() {
     setCacheError('')
     setCacheMessage('')
     try {
-      const result = confirmClear.kind === 'all'
-        ? await window.yudu.cloud.cacheClearAll()
-        : await window.yudu.cloud.cacheClearSeries(confirmClear.series.seriesId)
+      const result =
+        confirmClear.kind === 'temporary'
+          ? await window.yudu.cloud.cacheClearTemporary()
+          : confirmClear.kind === 'all'
+            ? await window.yudu.cloud.cacheClearAll()
+            : await window.yudu.cloud.cacheClearSeries(confirmClear.series.seriesId)
       await refresh()
       setCacheMessage(`已清理 ${fmtBytes(result.bytes)} 云端缓存，封面与阅读进度保留。`)
     } catch (error) {
@@ -547,7 +586,18 @@ function CloudCacheSection() {
 
   return (
     <Card>
-      <CardHeader title={<span ref={cacheFocusRef} tabIndex={-1} data-cache-focus-target className="rounded focus-visible:outline-2 focus-visible:outline-ring">云端缓存</span>} />
+      <CardHeader
+        title={
+          <span
+            ref={cacheFocusRef}
+            tabIndex={-1}
+            data-cache-focus-target
+            className="rounded focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            云端缓存
+          </span>
+        }
+      />
       <CardBody>
         {cacheError && <p className="text-xs text-destructive">{cacheError}</p>}
         {/* 概览 + 上限 */}
@@ -564,7 +614,13 @@ function CloudCacheSection() {
                 ) : null}
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                超限自动清理未保护的缓存；整系列离线预取会开启保护，手动清理会取消下载并解除保护
+                {stats && (
+                  <>
+                    临时缓存 {fmtBytes(stats.temporaryBytes)} · 离线保护{' '}
+                    {fmtBytes(stats.protectedBytes)}。
+                  </>
+                )}
+                超限自动清理临时缓存，清除全部会解除离线保护。
               </p>
             </div>
           </div>
@@ -605,13 +661,32 @@ function CloudCacheSection() {
         {/* 清理 */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <p className="text-sm font-medium">清理缓存</p>
+            <p className="mr-auto text-sm font-medium">清理缓存</p>
+            <Button
+              className="mr-2"
+              size="sm"
+              variant="outline"
+              disabled={busy || !stats?.temporaryFiles}
+              onClick={() =>
+                stats &&
+                setConfirmClear({
+                  kind: 'temporary',
+                  bytes: stats.temporaryBytes,
+                  files: stats.temporaryFiles
+                })
+              }
+            >
+              仅清临时缓存
+            </Button>
             <Button
               size="sm"
               variant="outline"
               className="text-destructive hover:text-destructive"
               disabled={busy || !stats || stats.totalBytes <= 0}
-              onClick={() => stats && setConfirmClear({ kind: 'all', bytes: stats.totalBytes, files: stats.files })}
+              onClick={() =>
+                stats &&
+                setConfirmClear({ kind: 'all', bytes: stats.totalBytes, files: stats.files })
+              }
             >
               <Trash2 className="size-3.5" />
               清除全部
@@ -650,30 +725,68 @@ function CloudCacheSection() {
             </div>
           )}
         </div>
-        {cacheMessage && <p role="status" className="text-xs text-muted-foreground">{cacheMessage}</p>}
+        {cacheMessage && (
+          <p role="status" className="text-xs text-muted-foreground">
+            {cacheMessage}
+          </p>
+        )}
       </CardBody>
       {confirmClear && (
         <ConfirmDialog
-          title={confirmClear.kind === 'all' ? '清除全部云端缓存' : '清除系列缓存'}
+          title={
+            confirmClear.kind === 'temporary'
+              ? '仅清临时缓存'
+              : confirmClear.kind === 'all'
+                ? '清除全部云端缓存'
+                : '清除系列缓存'
+          }
           tone="danger"
-          confirmLabel={confirmClear.kind === 'all' ? '确认清除全部缓存' : '确认清除此系列缓存'}
+          confirmLabel={
+            confirmClear.kind === 'temporary'
+              ? '确认清理临时缓存'
+              : confirmClear.kind === 'all'
+                ? '确认清除全部缓存'
+                : '确认清除此系列缓存'
+          }
           pendingLabel="正在清理缓存…"
-          description={confirmClear.kind === 'all'
-            ? '将删除全部云端书库的本地阅读缓存。之后阅读这些内容需要联网重新下载。'
-            : <>将删除「{confirmClear.series.title}」的本地阅读缓存，之后阅读需要联网重新下载。</>}
-          details={<div className="space-y-3">
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg bg-muted/60 p-3 text-xs">
-              <dt className="text-muted-foreground">清理范围</dt>
-              <dd className="min-w-0 font-medium">{confirmClear.kind === 'all' ? '全部云端书库' : confirmClear.series.title}</dd>
-              <dt className="text-muted-foreground">当前占用</dt>
-              <dd className="tabular-nums">{fmtBytes(confirmClear.kind === 'all' ? confirmClear.bytes : confirmClear.series.bytes)}</dd>
-              {confirmClear.kind === 'all' && <>
-                <dt className="text-muted-foreground">缓存文件</dt>
-                <dd>{confirmClear.files} 个</dd>
-              </>}
-            </dl>
-            <p className="text-xs text-muted-foreground">清理会取消相关下载并解除离线保护。封面、阅读进度、书签和云端原文件保留。</p>
-          </div>}
+          description={
+            confirmClear.kind === 'temporary' ? (
+              '将清除未受保护的阅读和试读缓存，保留已开启离线保护的漫画。'
+            ) : confirmClear.kind === 'all' ? (
+              '将删除全部云端书库的本地阅读缓存。之后阅读这些内容需要联网重新下载。'
+            ) : (
+              <>将删除「{confirmClear.series.title}」的本地阅读缓存，之后阅读需要联网重新下载。</>
+            )
+          }
+          details={
+            <div className="space-y-3">
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg bg-muted/60 p-3 text-xs">
+                <dt className="text-muted-foreground">清理范围</dt>
+                <dd className="min-w-0 font-medium">
+                  {confirmClear.kind === 'temporary'
+                    ? '未保护的缓存'
+                    : confirmClear.kind === 'all'
+                      ? '全部云端书库'
+                      : confirmClear.series.title}
+                </dd>
+                <dt className="text-muted-foreground">当前占用</dt>
+                <dd className="tabular-nums">
+                  {fmtBytes(
+                    confirmClear.kind !== 'series' ? confirmClear.bytes : confirmClear.series.bytes
+                  )}
+                </dd>
+                {confirmClear.kind !== 'series' && (
+                  <>
+                    <dt className="text-muted-foreground">缓存文件</dt>
+                    <dd>{confirmClear.files} 个</dd>
+                  </>
+                )}
+              </dl>
+              <p className="text-xs text-muted-foreground">
+                清理会取消相关下载并解除离线保护。封面、阅读进度、书签和云端原文件保留。
+              </p>
+            </div>
+          }
           onClose={() => setConfirmClear(null)}
           onConfirm={clearConfirmed}
           fallbackFocus={() => cacheFocusRef.current}
@@ -739,7 +852,8 @@ function UpdateSection() {
                 )}
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                主渠道{channel === 'r2' ? ' yudu-media.yeyushi.com（Cloudflare R2）' : ' GitHub Releases'}
+                主渠道
+                {channel === 'r2' ? ' yudu-media.yeyushi.com（Cloudflare R2）' : ' GitHub Releases'}
                 ，失败自动切备用，仅打包版支持在线升级
               </p>
             </div>
@@ -1078,15 +1192,30 @@ export function SettingsPage() {
         <h1 className="font-serif text-2xl font-semibold">设置</h1>
         <p className="mt-1 text-sm text-muted-foreground">按你的阅读习惯，布置自己的书房</p>
       </header>
-      <nav aria-label="设置分区" className="sticky top-0 z-10 flex flex-wrap gap-1 rounded-xl border border-border/60 bg-background/95 p-1.5 shadow-xs backdrop-blur-md">
+      <nav
+        aria-label="设置分区"
+        className="sticky top-0 z-10 flex flex-wrap gap-1 rounded-xl border border-border/60 bg-background/95 p-1.5 shadow-xs backdrop-blur-md"
+      >
         {sections.map((section) => (
-          <button type="button" key={section.id} onClick={() => document.getElementById(`settings-${section.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            className="rounded-lg px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          <button
+            type="button"
+            key={section.id}
+            onClick={() =>
+              document
+                .getElementById(`settings-${section.id}`)
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }
+            className="rounded-lg px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          >
             {section.label}
           </button>
         ))}
       </nav>
-      {sections.map((section) => <div key={section.id} id={`settings-${section.id}`} className="scroll-mt-16">{section.content}</div>)}
+      {sections.map((section) => (
+        <div key={section.id} id={`settings-${section.id}`} className="scroll-mt-16">
+          {section.content}
+        </div>
+      ))}
     </div>
   )
 }

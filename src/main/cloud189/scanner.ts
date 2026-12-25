@@ -1,3 +1,4 @@
+import { waitForReader } from '../cloud/activity'
 import { cloudCacheDir, cloudSession } from './client'
 import { scanCloudLibrary as scanCloudTree } from '../cloud/scanner'
 
@@ -21,7 +22,8 @@ export async function scanCloudLibrary(
       options,
       cloudFolderId,
       familyId,
-      listAll: (id) => cloudSession(sourceId).cloudListAll(id, familyId),
+      listAll: (id) =>
+        cloudSession(sourceId).cloudListAll(id, familyId, () => waitForReader(options.signal)),
       cacheDir: cloudCacheDir,
       scheme: 'cloud189'
     },

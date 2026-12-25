@@ -1,5 +1,6 @@
 import { LayoutPicker, ScanActions } from './ScanActions'
 import { useDataStore, useScanStore } from '@/stores/data'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useState } from 'react'
 import {
   ArrowLeft,
@@ -17,7 +18,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardBody, CardHeader } from '@/components/ui/card'
 import { cn, errorMessage } from '@/lib/utils'
-import type { CloudBrowseResult, ScanLayout } from '@shared/types'
+import type {
+  SourceKind,
+  ConnectionState,
+  PreviewRequest,
+  CloudBrowseResult,
+  ScanLayout
+} from '@shared/types'
 
 /** 挂载目录（libraries 表里的云端/WebDAV 库） */
 export interface MountRow {
@@ -41,6 +48,7 @@ export function fmtSize(bytes: number): string {
 /** 网盘类型徽章：统一小圆角 chip，按类型着色（未知类型按本地兜底） */
 export const KIND_BADGE: Record<string, { label: string; cls: string }> = {
   cloud189: { label: '天翼云', cls: 'bg-primary/10 text-primary' },
+  '123': { label: '123', cls: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400' },
   '115': { label: '115', cls: 'bg-sky-500/10 text-sky-600 dark:text-sky-400' },
   webdav: { label: 'WebDAV', cls: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' },
   local: { label: '本地', cls: 'bg-muted text-muted-foreground' }
@@ -259,6 +267,7 @@ export function MountListSection({
  * 挂载动作先弹出名称输入（预填目录名），确认后才落库。
  */
 export function BrowseSection({
+  source,
   stack,
   browse,
   browsing,
@@ -276,6 +285,7 @@ export function BrowseSection({
   addBusy,
   onExit
 }: {
+  source: Omit<PreviewRequest, 'name' | 'file'>
   stack: Array<{ id: string; name: string }>
   browse: CloudBrowseResult | null
   browsing: boolean
@@ -302,9 +312,32 @@ export function BrowseSection({
   const [selected, setSelected] = useState<string[]>([])
   const [importing, setImporting] = useState(false)
   const [report, setReport] = useState('')
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [limit, setLimit] = useState(50)
+  const [opening, setOpening] = useState(false)
+  async function preview(file?: string) {
+    setOpening(true)
+    setReport('')
+    try {
+      const { chapterId, page } = await window.yudu.cloud.preview({
+        ...source,
+        name: defaultName,
+        file
+      })
+      if (window.history.state?.key !== location.key && location.key !== 'default') return
+      returnFolder = { ...source, stack, key: location.key }
+      navigate('/reader/' + chapterId + '?p=' + page)
+    } catch (e) {
+      setReport(errorMessage(e))
+    } finally {
+      setOpening(false)
+    }
+  }
   const [previous, setPrevious] = useState(browse)
   if (previous !== browse) {
     setPrevious(browse)
+    setLimit(50)
     setName(defaultName)
     setNaming(false)
     setSelected([])
@@ -339,11 +372,21 @@ export function BrowseSection({
         title={
           <>
             浏览目录
-            <span className="ml-2 text-xs font-normal text-muted-foreground">添加新挂载</span>
+            <span className="ml-2 text-xs font-normal text-muted-foreground">试读或导入漫画</span>
           </>
         }
         action={
           <div className="flex items-center gap-1">
+            {browse?.files.some((f) => f.readable) && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={opening || browsing || importing}
+                onClick={() => void preview()}
+              >
+                {opening ? '打开中…' : '试读本目录'}
+              </Button>
+            )}
             {onExit && (
               <Button
                 variant="ghost"
@@ -451,24 +494,27 @@ export function BrowseSection({
               {browse.files.length > 0 && (
                 <div className="mt-1 rounded-lg border bg-muted/30 px-3 py-1.5">
                   <p className="py-1 text-[11px] text-muted-foreground">
-                    文件 {browse.files.length} 个（挂载所在目录后自动识别漫画压缩包）
+                    文件 {browse.files.length} 个 · 试读不会保存阅读进度
                   </p>
-                  {browse.files.slice(0, 30).map((f) => (
-                    <div
+                  {browse.files.slice(0, limit).map((f) => (
+                    <button
                       key={f.id}
-                      className="flex items-center gap-2 py-1 text-xs text-muted-foreground"
+                      disabled={!f.readable || opening || browsing || importing}
+                      onClick={() => void preview(f.id)}
+                      className="flex w-full items-center gap-2 rounded px-1 py-2 text-xs text-muted-foreground enabled:hover:bg-accent enabled:hover:text-foreground"
                     >
                       <FileArchive className="size-3.5 shrink-0 opacity-60" />
                       <span className="truncate">{f.name}</span>
                       {(f.size ?? 0) > 0 && (
                         <span className="ml-auto shrink-0">{fmtSize(f.size ?? 0)}</span>
                       )}
-                    </div>
+                      {f.readable && <span className="shrink-0 text-primary">试读</span>}
+                    </button>
                   ))}
-                  {browse.files.length > 30 && (
-                    <p className="py-1 text-[11px] text-muted-foreground">
-                      …其余 {browse.files.length - 30} 个从略
-                    </p>
+                  {browse.files.length > limit && (
+                    <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 100)}>
+                      显示更多 · 剩余 {browse.files.length - limit} 个
+                    </Button>
                   )}
                 </div>
               )}
@@ -572,7 +618,7 @@ export function RemoveSource({
   count,
   onRemoved
 }: {
-  kind: 'cloud189' | '115' | 'webdav'
+  kind: SourceKind
   id: string
   count: number
   onRemoved: () => void
@@ -617,5 +663,56 @@ export function RemoveSource({
     <Button variant="ghost" size="sm" disabled={scanning} onClick={() => setConfirm(true)}>
       移除账号
     </Button>
+  )
+}
+
+type ReturnFolder = Omit<PreviewRequest, 'file' | 'name'> & {
+  stack: Array<{ id: string; name: string }>
+  key: string
+}
+// 仅保留来源历史项的路径，不保存凭据或过时的目录数据。
+let returnFolder: ReturnFolder | undefined
+export function useReturnFolder() {
+  const { key } = useLocation()
+  return returnFolder?.key === key ? returnFolder : undefined
+}
+
+const messages: Record<ConnectionState, string> = {
+  online: '连接正常',
+  expired: '认证失效，请重新登录',
+  offline: '无法连接，请检查网络或服务',
+  timeout: '连接超时',
+  limited: '请求受限，请稍后重试'
+}
+export function ConnectionCheck({ kind, id }: { kind: SourceKind; id: string }) {
+  const [state, setState] = useState<ConnectionState | 'checking'>()
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      {state && (
+        <span
+          role="status"
+          className={
+            state === 'online' ? 'text-primary' : state === 'checking' ? '' : 'text-destructive'
+          }
+        >
+          {state === 'checking' ? '检测中…' : messages[state]}
+        </span>
+      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={state === 'checking'}
+        onClick={() => {
+          setState('checking')
+          void window.yudu.cloud
+            .check(kind, id)
+            .then(setState)
+            .catch(() => setState('offline'))
+        }}
+      >
+        <RefreshCw className="size-3.5" />
+        {state ? '重新检测' : '检测连接'}
+      </Button>
+    </div>
   )
 }

@@ -8,9 +8,17 @@ import { useDataStore } from '@/stores/data'
 import { cn, errorMessage } from '@/lib/utils'
 import { createDirectoryNavigation } from '@/lib/orderedInteraction'
 import { createQrLogin, type QrApi, type QrState } from '@/lib/qrLogin'
-import type { ScanLayout, CloudAccount, CloudBrowseResult, CloudStatus } from '@shared/types'
+import type {
+  DriveKind,
+  ScanLayout,
+  CloudAccount,
+  CloudBrowseResult,
+  CloudStatus
+} from '@shared/types'
 import { WebDavSection } from '@/components/WebDavSection'
 import {
+  ConnectionCheck,
+  useReturnFolder,
   BrowseSection,
   RemoveSource,
   KindBadge,
@@ -26,38 +34,51 @@ interface Family {
 type DirectoryPath = Array<{ id: string; name: string }>
 
 /**
- * 多网盘 provider 注册表。接新网盘时在主进程实现对应 client/scanner 后，
- * 把 available 打开即可出现在「添加网盘」里。
- */
-const PROVIDERS = [
-  { id: 'cloud189', name: '天翼云盘', desc: '个人云与家庭云', available: true },
-  { id: '115', name: '115 网盘', desc: '个人云盘', available: true },
-  { id: 'webdav', name: 'WebDAV / NAS', desc: '自建服务与局域网书库', available: true },
-  { id: 'aliyundrive', name: '阿里云盘', desc: '即将支持', available: false },
-  { id: 'baidu', name: '百度网盘', desc: '即将支持', available: false },
-  { id: 'onedrive', name: 'OneDrive', desc: '即将支持', available: false }
-]
-
-/**
  * 云盘页（两层结构）：
  * 1. 网盘列表 —— 只看连接状态，不加载任何目录；点进具体网盘才进入第 2 层
  * 2. 单网盘 —— 目录浏览、管理已挂载目录、添加新挂载
  */
 export function CloudPage() {
-  const [accountId, setAccountId] = useState('')
-  const [status115, setStatus115] = useState<CloudStatus | null>(null)
-  const [entered, setEntered] = useState<string | null>(null)
+  const restored = useReturnFolder()
+  const [accountId, setAccountId] = useState(restored?.kind === 'cloud189' ? restored.sourceId : '')
+  const [id115, setId115] = useState(restored?.kind === '115' ? restored.sourceId : '')
+  const [selected123, setId123] = useState<string | undefined>(
+    restored?.kind === '123' ? restored.sourceId : undefined
+  )
+  const [newId] = useState(() => crypto.randomUUID())
+  const [entered, setEntered] = useState<string | null>(restored?.kind ?? null)
+  const other = useAsync(
+    () => Promise.all([window.yudu.drive.accounts('115'), window.yudu.drive.accounts('123')]),
+    []
+  )
+  const accounts115 = other.data?.[0] ?? []
+  const accounts123 = other.data?.[1] ?? []
+  const status115 = accounts115.find((a) => a.id === id115) ?? {
+    id: id115,
+    loggedIn: false,
+    username: ''
+  }
+  const id123 = selected123 ?? accounts123[0]?.id ?? newId
+  const status123 = accounts123.find((a) => a.id === id123) ?? {
+    id: id123,
+    loggedIn: false,
+    username: ''
+  }
   const [manage, setManage] = useState(false)
   const { data: accounts, reload, error } = useAsync(() => window.yudu.cloud.accounts(), [])
   const status =
     accounts?.find((a) => a.id === accountId) ??
     (accounts ? { id: accountId, loggedIn: false, username: '' } : null)
-  useEffect(() => {
-    void window.yudu.cloud115.status().then(setStatus115)
-    return window.yudu.events.onCloudSession(reload)
-  }, [reload])
-  if (error) return <p className="p-8 text-destructive">{error}</p>
-  if (!status || !status115) {
+  useEffect(
+    () =>
+      window.yudu.events.onCloudSession(() => {
+        reload()
+        other.reload()
+      }),
+    [reload, other.reload]
+  )
+  if (error || other.error) return <p className="p-8 text-destructive">{error || other.error}</p>
+  if (!status || !other.data) {
     return (
       <div className="mx-auto max-w-[1400px] space-y-6 p-8">
         <CloudHeader />
@@ -78,12 +99,13 @@ export function CloudPage() {
       />
     )
   }
-  if (entered === '115') {
+  if (entered === '115' || entered === '123') {
     return (
-      <Cloud115Drive
+      <AccountDrive
+        kind={entered}
         manage={manage}
-        status={status115}
-        onStatus={setStatus115}
+        status={entered === '115' ? status115 : status123}
+        onStatus={other.reload}
         onExit={() => setEntered(null)}
       />
     )
@@ -108,11 +130,13 @@ export function CloudPage() {
         </div>
       </div>
       <DriveList
-        key={accountId}
+        key={accountId + ':' + id115}
+        accounts115={accounts115}
+        select115={setId115}
         status={status}
         status115={status115}
         onStatus={reload}
-        onStatus115={setStatus115}
+        onStatus115={other.reload}
         onEnterCloud189={(value) => {
           setManage(value)
           setEntered('cloud189')
@@ -123,6 +147,17 @@ export function CloudPage() {
         }}
       />
       <div id="webdav-section" className="mx-auto max-w-[1400px] px-8 pb-8">
+        <PanCard
+          key={id123}
+          account={status123}
+          accounts={accounts123}
+          select={setId123}
+          reload={other.reload}
+          enter={(value) => {
+            setManage(value)
+            setEntered('123')
+          }}
+        />
         <WebDavSection />
       </div>
     </div>
@@ -133,7 +168,9 @@ function CloudHeader() {
   return (
     <header className="mb-6">
       <h1 className="font-serif text-2xl font-semibold">网盘</h1>
-      <p className="mt-1 text-sm text-muted-foreground">连接网盘账号，把云端的漫画目录挂载到书架</p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        连接账号后可直接试读，也可以导入目录到书架
+      </p>
     </header>
   )
 }
@@ -276,6 +313,8 @@ function QrLoginPanel({
 // ---------- 第 1 层：网盘列表 ----------
 
 function DriveList({
+  accounts115,
+  select115,
   status,
   status115,
   onStatus,
@@ -284,9 +323,11 @@ function DriveList({
   onEnter115
 }: {
   status: CloudAccount
-  status115: CloudStatus
+  accounts115: CloudAccount[]
+  select115: (id: string) => void
+  status115: CloudAccount
   onStatus: (s: CloudStatus) => void
-  onStatus115: (s: CloudStatus) => void
+  onStatus115: () => void
   onEnterCloud189: (manage: boolean) => void
   onEnter115: (manage: boolean) => void
 }) {
@@ -310,10 +351,17 @@ function DriveList({
       setQr189Open(false)
     }
   )
-  const qr115 = useCloudQr(window.yudu.cloud115.qr, qr115Open, async () => {
-    onStatus115(await window.yudu.cloud115.status())
-    setQr115Open(false)
-  })
+  const qr115 = useCloudQr(
+    {
+      start: () => window.yudu.drive.qr.start(status115.id),
+      poll: () => window.yudu.drive.qr.poll(status115.id)
+    },
+    qr115Open,
+    async () => {
+      onStatus115()
+      setQr115Open(false)
+    }
+  )
 
   // 卡片上只取容量数字（轻接口），目录列表等点进网盘才加载
   const { data: capacity } = useAsync(
@@ -322,7 +370,8 @@ function DriveList({
     [status.loggedIn]
   )
   const { data: capacity115 } = useAsync(
-    () => (status115.loggedIn ? window.yudu.cloud115.capacity() : Promise.resolve(null)),
+    () =>
+      status115.loggedIn ? window.yudu.drive.capacity('115', status115.id) : Promise.resolve(null),
     [status115.loggedIn]
   )
   const version = useDataStore((s) => s.version)
@@ -330,7 +379,9 @@ function DriveList({
   const cloud189Mounts = (mounts ?? []).filter(
     (m) => m.kind === 'cloud189' && (m.source_id ?? '') === status.id
   )
-  const mounts115 = (mounts ?? []).filter((m) => m.kind === '115')
+  const mounts115 = (mounts ?? []).filter(
+    (m) => m.kind === '115' && (m.source_id ?? '') === status115.id
+  )
 
   const login = async (): Promise<void> => {
     setBusy(true)
@@ -359,6 +410,7 @@ function DriveList({
           }
           action={
             <div className="flex flex-wrap gap-1">
+              {status.loggedIn && <ConnectionCheck kind="cloud189" id={status.id} />}
               {(status.loggedIn || cloud189Mounts.length > 0) && (
                 <Button size="sm" variant="outline" onClick={() => onEnterCloud189(true)}>
                   管理已导入资源
@@ -366,7 +418,7 @@ function DriveList({
               )}
               {status.loggedIn && (
                 <Button size="sm" onClick={() => onEnterCloud189(false)}>
-                  导入新资源
+                  浏览与导入
                   <ChevronRight />
                 </Button>
               )}
@@ -462,6 +514,7 @@ function DriveList({
           }
           action={
             <div className="flex flex-wrap gap-1">
+              {status115.loggedIn && <ConnectionCheck kind="115" id={status115.id} />}
               {(status115.loggedIn || mounts115.length > 0) && (
                 <Button size="sm" variant="outline" onClick={() => onEnter115(true)}>
                   管理已导入资源
@@ -469,7 +522,7 @@ function DriveList({
               )}
               {status115.loggedIn && (
                 <Button size="sm" onClick={() => onEnter115(false)}>
-                  导入新资源
+                  浏览与导入
                   <ChevronRight />
                 </Button>
               )}
@@ -477,6 +530,12 @@ function DriveList({
           }
         />
         <CardBody>
+          <AccountPicker
+            kind="115"
+            accounts={accounts115}
+            active={status115.id}
+            select={select115}
+          />
           <DriveCardRow
             username={status115.username}
             loggedIn={status115.loggedIn}
@@ -513,52 +572,6 @@ function DriveList({
               closeLabel="收起"
             />
           )}
-        </CardBody>
-      </Card>
-
-      {/* 添加网盘（多网盘架构的扩展入口） */}
-      <Card>
-        <CardHeader title="添加网盘" />
-        <CardBody>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-            {PROVIDERS.map((p) => {
-              const connected =
-                (p.id === 'cloud189' && status.loggedIn) || (p.id === '115' && status115.loggedIn)
-              return (
-                <button
-                  key={p.id}
-                  disabled={!p.available || connected}
-                  onClick={() => {
-                    if (p.id === 'cloud189') setQr189Open(true)
-                    if (p.id === '115') setQr115Open(true)
-                    if (p.id === 'webdav') {
-                      document
-                        .getElementById('webdav-section')
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                      document
-                        .querySelector<HTMLInputElement>('input[aria-label="WebDAV 地址"]')
-                        ?.focus({ preventScroll: true })
-                    }
-                  }}
-                  title={connected ? '已连接' : p.available ? '连接账号' : '即将支持，敬请期待'}
-                  className={cn(
-                    'flex flex-col items-center gap-2 rounded-xl border p-4 text-center transition-colors',
-                    connected
-                      ? 'border-primary/40 bg-primary/5'
-                      : p.available
-                        ? 'hover:border-primary/40 hover:bg-accent'
-                        : 'cursor-not-allowed opacity-45'
-                  )}
-                >
-                  <Cloud className="size-5 text-muted-foreground" />
-                  <span className="text-sm">{p.name}</span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {connected ? '已连接' : p.desc}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
         </CardBody>
       </Card>
     </div>
@@ -622,6 +635,7 @@ function Cloud189Drive({
   onStatus: (s: CloudStatus) => void
   onExit: () => void
 }) {
+  const restored = useReturnFolder()
   const bump = useDataStore((s) => s.bump)
   const version = useDataStore((s) => s.version)
   const [error, setError] = useState('')
@@ -690,7 +704,13 @@ function Cloud189Drive({
   }, [browseInto, stack, familyId])
 
   useEffect(() => {
-    if (!manage) browseInto([], '')
+    if (!manage)
+      browseInto(
+        restored?.kind === 'cloud189' && restored.sourceId === status.id ? restored.stack : [],
+        restored?.kind === 'cloud189' && restored.sourceId === status.id
+          ? (restored.familyId ?? '')
+          : ''
+      )
     return () => directoryNavigation.current.invalidate()
   }, [browseInto])
 
@@ -875,7 +895,7 @@ function Cloud189Drive({
         <SourceChip label="管理已导入资源" active={managing} onClick={() => setManaging(true)} />
         {status.loggedIn && (
           <SourceChip
-            label="导入新资源"
+            label="浏览与导入"
             active={!managing}
             onClick={() => {
               setManaging(false)
@@ -907,6 +927,12 @@ function Cloud189Drive({
         />
       ) : (
         <BrowseSection
+          source={{
+            kind: 'cloud189',
+            sourceId: status.id,
+            folder: current?.id ?? '-11',
+            familyId: famId
+          }}
           stack={stack}
           browse={browse}
           browsing={browsing}
@@ -959,19 +985,22 @@ function Cloud189Drive({
   )
 }
 
-// ---------- 第 2 层：单个网盘（115 网盘） ----------
+// ---------- 第 2 层：单个网盘（115 和 123） ----------
 
-function Cloud115Drive({
+function AccountDrive({
+  kind,
   status,
   manage,
   onStatus,
   onExit
 }: {
-  status: CloudStatus
+  kind: DriveKind
+  status: CloudAccount
   manage: boolean
-  onStatus: (s: CloudStatus) => void
+  onStatus: () => void
   onExit: () => void
 }) {
+  const restored = useReturnFolder()
   const bump = useDataStore((s) => s.bump)
   const version = useDataStore((s) => s.version)
   const [error, setError] = useState('')
@@ -997,7 +1026,7 @@ function Cloud115Drive({
   const browseInto = useCallback((nextStack: DirectoryPath): void => {
     setError('')
     void directoryNavigation.current.navigate(nextStack, (target) =>
-      window.yudu.cloud115.browse(target[target.length - 1]?.id)
+      window.yudu.drive.browse(kind, status.id, target[target.length - 1]?.id)
     )
   }, [])
 
@@ -1006,23 +1035,29 @@ function Cloud115Drive({
   }, [browseInto, stack])
 
   useEffect(() => {
-    if (!manage) browseInto([])
+    if (!manage)
+      browseInto(restored?.kind === kind && restored.sourceId === status.id ? restored.stack : [])
     if (status.loggedIn)
-      void window.yudu.cloud115
-        .capacity()
+      void window.yudu.drive
+        .capacity(kind, status.id)
         .then(setCapacity)
         .catch(() => {})
     return () => directoryNavigation.current.invalidate()
   }, [browseInto])
 
   const logout = async (): Promise<void> => {
-    onStatus(await window.yudu.cloud115.logout())
+    await window.yudu.drive.logout(kind, status.id)
+    onStatus()
     onExit()
   }
 
   const { data: mounts } = useAsync<MountRow[]>(
     () =>
-      window.yudu.libraries.list().then((all: MountRow[]) => all.filter((m) => m.kind === '115')),
+      window.yudu.libraries
+        .list()
+        .then((all: MountRow[]) =>
+          all.filter((m) => m.kind === kind && (m.source_id ?? '') === status.id)
+        ),
     [version]
   )
 
@@ -1068,8 +1103,8 @@ function Cloud115Drive({
 
   const addMount = (name: string, layout: ScanLayout): void => {
     setBusy(true)
-    void window.yudu.cloud115
-      .addLibrary(current?.id ?? '0', name, layout)
+    void window.yudu.drive
+      .addLibrary(kind, status.id, current?.id ?? '0', name, layout)
       .then(() => {
         bump()
         flashMountedNotice(`已挂载「${name}」，开始扫描…`)
@@ -1089,7 +1124,7 @@ function Cloud115Drive({
           网盘
         </button>
         <span className="opacity-40">/</span>
-        <span className="text-foreground">115 网盘</span>
+        <span className="text-foreground">{kind === '115' ? '115 网盘' : '123 云盘'}</span>
       </div>
 
       {/* 网盘头 */}
@@ -1097,8 +1132,8 @@ function Cloud115Drive({
         <CardHeader
           title={
             <span className="flex items-center gap-2">
-              115 网盘
-              <KindBadge kind="115" />
+              {kind === '115' ? '115 网盘' : '123 云盘'}
+              <KindBadge kind={kind} />
             </span>
           }
           action={
@@ -1147,7 +1182,7 @@ function Cloud115Drive({
         <SourceChip label="管理已导入资源" active={managing} onClick={() => setManaging(true)} />
         {status.loggedIn && (
           <SourceChip
-            label="导入新资源"
+            label="浏览与导入"
             active={!managing}
             onClick={() => {
               setManaging(false)
@@ -1176,6 +1211,7 @@ function Cloud115Drive({
         />
       ) : (
         <BrowseSection
+          source={{ kind, sourceId: status.id, folder: current?.id ?? '0' }}
           stack={stack}
           browse={browse}
           browsing={browsing}
@@ -1194,7 +1230,9 @@ function Cloud115Drive({
           addLabel={`把「${current?.name ?? '根目录'}」加入挂载`}
           defaultName={current?.name ?? '根目录'}
           mounted={!!mounts?.some((m) => m.cloud_folder_id === (current?.id ?? '0'))}
-          importFolder={(id, name, layout) => window.yudu.cloud115.addLibrary(id, name, layout)}
+          importFolder={(id, name, layout) =>
+            window.yudu.drive.addLibrary(kind, status.id, id, name, layout)
+          }
           onAdd={addMount}
           addBusy={busy}
         />
@@ -1202,11 +1240,11 @@ function Cloud115Drive({
 
       {managing && (
         <RemoveSource
-          kind="115"
-          id={''}
+          kind={kind}
+          id={status.id}
           count={mounts?.length ?? 0}
           onRemoved={() => {
-            onStatus({ loggedIn: false, username: '' })
+            onStatus()
             bump()
             onExit()
           }}
@@ -1239,5 +1277,150 @@ function SourceChip({
     >
       {label}
     </button>
+  )
+}
+
+function AccountPicker({
+  kind,
+  accounts,
+  active,
+  select
+}: {
+  kind: DriveKind
+  accounts: CloudAccount[]
+  active: string
+  select: (id: string) => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {accounts.map((item, index) => (
+        <SourceChip
+          key={item.id}
+          active={item.id === active}
+          label={item.username || kind + ' 账号 ' + (index + 1) + ' · 待登录'}
+          onClick={() => select(item.id)}
+        />
+      ))}
+      <Button size="sm" variant="outline" onClick={() => select(crypto.randomUUID())}>
+        ＋ 添加 {kind} 账号
+      </Button>
+    </div>
+  )
+}
+
+function PanCard({
+  account,
+  accounts,
+  select,
+  reload,
+  enter
+}: {
+  account: CloudAccount
+  accounts: CloudAccount[]
+  select: (id: string) => void
+  reload: () => void
+  enter: (manage: boolean) => void
+}) {
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const version = useDataStore((s) => s.version)
+  const { data: mounts } = useAsync<MountRow[]>(() => window.yudu.libraries.list(), [version])
+  const count = mounts?.filter((l) => l.kind === '123' && l.source_id === account.id).length ?? 0
+  const { data: capacity } = useAsync(
+    () =>
+      account.loggedIn ? window.yudu.drive.capacity('123', account.id) : Promise.resolve(null),
+    [account.loggedIn]
+  )
+  async function login() {
+    setBusy(true)
+    setError('')
+    try {
+      await window.yudu.drive.login123(account.id, username, password)
+      setPassword('')
+      reload()
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Card className="mb-6">
+      <CardHeader
+        title={
+          <span className="flex items-center gap-2">
+            123 云盘 <KindBadge kind="123" />
+          </span>
+        }
+        action={
+          <div className="flex flex-wrap gap-1">
+            {account.loggedIn && <ConnectionCheck kind="123" id={account.id} />}
+            {(account.loggedIn || count > 0) && (
+              <Button size="sm" variant="outline" onClick={() => enter(true)}>
+                管理已导入资源
+              </Button>
+            )}
+            {account.loggedIn && (
+              <Button size="sm" onClick={() => enter(false)}>
+                浏览与导入
+                <ChevronRight />
+              </Button>
+            )}
+          </div>
+        }
+      />
+      <CardBody>
+        {accounts.length > 0 && (
+          <AccountPicker kind="123" accounts={accounts} active={account.id} select={select} />
+        )}
+        {account.loggedIn ? (
+          <DriveCardRow
+            {...account}
+            capacity={capacity}
+            capacityLabel="云空间"
+            mountCount={count}
+          />
+        ) : (
+          <>
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void login()
+              }}
+            >
+              <Input
+                className="w-56"
+                aria-label="123 云盘账号"
+                placeholder="手机号或邮箱"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+              />
+              <Input
+                className="w-56"
+                aria-label="123 云盘密码"
+                type="password"
+                placeholder="密码"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <Button size="sm" type="submit" disabled={busy || !username.trim() || !password}>
+                {busy ? '登录中…' : '登录 123 云盘'}
+              </Button>
+            </form>
+            <p className="text-xs text-muted-foreground">
+              凭据用于自动续登，系统加密不可用时仅在本次运行中保留。
+            </p>
+            {error && (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+          </>
+        )}
+      </CardBody>
+    </Card>
   )
 }

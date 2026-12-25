@@ -59,7 +59,8 @@ export async function rescanLibrary(
     signal: currentScan.signal
   }
   const report = (p: import('./scanner').ScanProgress): void => {
-    if (p.phase !== 'done') broadcast('scan:progress', { ...p, cancellable: true })
+    if (p.phase !== 'done')
+      broadcast('scan:progress', { ...p, cancellable: true, remote: lib.kind !== 'local' })
   }
   try {
     const before = activeSeriesIds(libraryId)
@@ -75,8 +76,15 @@ export async function rescanLibrary(
               request,
               lib.source_id ?? ''
             )
-          : lib.kind === '115'
-            ? await scan115Library(libraryId, lib.cloud_folder_id ?? '0', report, request)
+          : lib.kind === '115' || lib.kind === '123'
+            ? await scan115Library(
+                libraryId,
+                lib.cloud_folder_id ?? '0',
+                report,
+                request,
+                lib.source_id ?? '',
+                lib.kind
+              )
             : await scanLibrary(libraryId, report, request)
 
     if (summary.missing) {

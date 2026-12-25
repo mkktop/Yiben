@@ -27,6 +27,7 @@ export const useDataStore = create<DataState>((set) => ({
 
 export interface ScanState {
   active: boolean
+  remote: boolean
   cancellable: boolean
   current: number
   total: number
@@ -41,12 +42,20 @@ export interface ScanNotice {
 
 interface ScanStatusState extends ScanState {
   notice: ScanNotice | null
-  setProgress: (p: { current?: number; total?: number; title?: string; phase: string; cancellable?: boolean }) => void
+  setProgress: (p: {
+    current?: number
+    total?: number
+    title?: string
+    phase: string
+    remote?: boolean
+    cancellable?: boolean
+  }) => void
   setNotice: (notice: ScanNotice | null) => void
 }
 
 export const useScanStore = create<ScanStatusState>((set) => ({
   active: false,
+  remote: false,
   cancellable: false,
   current: 0,
   total: 0,
@@ -57,6 +66,7 @@ export const useScanStore = create<ScanStatusState>((set) => ({
       const done = p.phase === 'done'
       return {
         active: !done,
+        remote: !!p.remote,
         cancellable: !!p.cancellable,
         current: p.current ?? s.current,
         total: p.total ?? s.total,

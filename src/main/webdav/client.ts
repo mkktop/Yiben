@@ -2,7 +2,13 @@ import { app } from 'electron'
 import { createHash } from 'crypto'
 import { join } from 'path'
 import { XMLParser } from 'fast-xml-parser'
-import { addLibrary, getLibrary, renameLibrary, setLibraryCloudMeta, updateLibraryPath } from '../db'
+import {
+  addLibrary,
+  getLibrary,
+  renameLibrary,
+  setLibraryCloudMeta,
+  updateLibraryPath
+} from '../db'
 import { getSetting, setSetting } from '../settings'
 import { encryptSecret, decryptSecret } from '../util/secret'
 import type { CloudEntry } from '../cloud115/parsing'
@@ -13,7 +19,8 @@ export const webdavCacheDir = (id: number): string => join(webdavCacheRoot(), St
 
 export function normalizeWebDavUrl(value: string): string {
   const address = value.trim()
-  if (!address || address.startsWith('/') || address.includes('\\')) throw new Error('请输入 WebDAV 地址')
+  if (!address || address.startsWith('/') || address.includes('\\'))
+    throw new Error('请输入 WebDAV 地址')
   const url = new URL(address.includes('://') ? address : `https://${address}`)
   if (
     !['http:', 'https:'].includes(url.protocol) ||
@@ -26,7 +33,14 @@ export function normalizeWebDavUrl(value: string): string {
   if (!url.pathname.endsWith('/')) url.pathname += '/'
   return url.href
 }
+// 试读复用账号但不创建持久化凭据。
+export const previewConnections = new Map<
+  number,
+  { url: string; username: string; password: string }
+>()
 export function webdavCredentials(id: number): { url: string; headers: Record<string, string> } {
+  const preview = previewConnections.get(id)
+  if (preview) return { url: preview.url, headers: authHeaders(preview.username, preview.password) }
   const saved = getSetting<{ url: string; username: string; password: string } | null>(
     `webdav:${id}`,
     null
@@ -61,7 +75,7 @@ export async function webdavRequest(
 }
 
 /** Basic 认证头（连接表单与已保存配置共用同一拼法） */
-function authHeaders(username: string, password: string): Record<string, string> {
+export function authHeaders(username: string, password: string): Record<string, string> {
   return {
     Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
   }
@@ -111,7 +125,12 @@ export async function limitedText(response: Response, limit = 8 * 1024 * 1024): 
   return (await limitedBuffer(response, limit)).toString('utf8')
 }
 
-export function parseWebDavListing(xml: string, base: string, folder: string, strict = false): CloudEntry[] {
+export function parseWebDavListing(
+  xml: string,
+  base: string,
+  folder: string,
+  strict = false
+): CloudEntry[] {
   const parsed = new XMLParser({
     removeNSPrefix: true,
     ignoreAttributes: false,
@@ -153,7 +172,11 @@ export function parseWebDavListing(xml: string, base: string, folder: string, st
 const PROPFIND_LIST_BODY =
   '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>'
 
-export async function webdavList(id: number, folder = 'root', strict = false): Promise<CloudEntry[]> {
+export async function webdavList(
+  id: number,
+  folder = 'root',
+  strict = false
+): Promise<CloudEntry[]> {
   const { url, headers } = webdavCredentials(id)
   return webdavListByCreds(url, headers, folder, strict)
 }
@@ -236,11 +259,7 @@ export async function webdavBrowseByCreds(
   c: { url: string; username: string; password: string },
   folder: string
 ): Promise<CloudEntry[]> {
-  return webdavListByCreds(
-    normalizeWebDavUrl(c.url),
-    authHeaders(c.username, c.password),
-    folder
-  )
+  return webdavListByCreds(normalizeWebDavUrl(c.url), authHeaders(c.username, c.password), folder)
 }
 
 export async function addWebDav(config: WebDavConfig): Promise<import('../db').LibraryRow> {

@@ -311,40 +311,41 @@ function createSession(id: string) {
   }
 
   /** 列出云盘目录（自动翻页）；出口统一做风控识别 */
-  async function cloudListAll(folderId: string, familyId?: string): Promise<CloudEntry[]> {
+  async function cloudListAll(folderId: string, familyId?: string, beforePage?: () => Promise<void>): Promise<CloudEntry[]> {
     try {
-      return await listAllInner(folderId, familyId)
+      return await listAllInner(folderId, familyId, beforePage)
     } catch (err) {
       noteCloudError(err)
       throw err
     }
   }
 
-  async function listAllInner(folderId: string, familyId?: string): Promise<CloudEntry[]> {
+  async function listAllInner(folderId: string, familyId?: string, beforePage?: () => Promise<void>): Promise<CloudEntry[]> {
     const c = requireClient()
     let rootId = folderId
     // 天翼官方「家庭云」界面展示的内容实际存放在 我的应用/家庭云 子文件夹下，
     // open API 的 -11 根目录只会返回 6 个系统默认空文件夹 —— 这里自动下钻对齐官方视图
     if (familyId && folderId === '-11') {
       try {
-        const apps = await cloudListPage(c, '-16', familyId)
+        const apps = await cloudListPage(c, '-16', familyId, beforePage)
         const famDir = apps.find((e) => e.isDir && e.name === '家庭云')
         if (famDir) rootId = famDir.id
       } catch {
         // 找不到该子文件夹则按原始根目录展示
       }
     }
-    return cloudListPage(c, rootId, familyId)
+    return cloudListPage(c, rootId, familyId, beforePage)
   }
 
   async function cloudListPage(
     c: CloudClient,
     folderId: string,
-    familyId?: string
+    familyId?: string, beforePage?: () => Promise<void>
   ): Promise<CloudEntry[]> {
     const out: CloudEntry[] = []
     const pageSize = 200
     for (let pageNum = 1; ; pageNum++) {
+      await beforePage?.()
       const resp = await listGate.run(() =>
         c.getListFiles(
           { folderId, pageSize, pageNum, iconOption: 1, orderBy: 1, descending: false },

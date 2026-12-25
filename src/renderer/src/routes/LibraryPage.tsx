@@ -85,7 +85,7 @@ function LibraryManager({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{lib.name}</p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {lib.kind === 'cloud189' ? '天翼云盘' : lib.kind === '115' ? '115 网盘' : lib.kind === 'webdav' ? 'WebDAV / NAS' : '本地'} ·{' '}
+                  {lib.kind === 'cloud189' ? '天翼云盘' : lib.kind === '123' ? '123 云盘' : lib.kind === '115' ? '115 网盘' : lib.kind === 'webdav' ? 'WebDAV / NAS' : '本地'} ·{' '}
                   {lib.path}
                 </p>
               </div>

@@ -1,7 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
-  CloudBrowseResult, CloudAccount, DavAccount, CloudStatus,
-  ScanOptions, ScanResult, ScanLayout,
+  PreviewRequest,
+  SourceKind,
+  DriveKind,
+  ConnectionState,
+  CloudBrowseResult,
+  CloudAccount,
+  DavAccount,
+  CloudStatus,
+  ScanOptions,
+  ScanResult,
+  ScanLayout,
   CloudNotice,
   CloudSessionEvent,
   DiagnoseReport,
@@ -30,7 +39,9 @@ const api = {
   },
   webdav: {
     accounts: (): Promise<DavAccount[]> => ipcRenderer.invoke('webdav:accounts'),
-    connect: (config: Omit<WebDavConfig, 'name'>): Promise<{ id: string; browse: CloudBrowseResult }> =>
+    connect: (
+      config: Omit<WebDavConfig, 'name'>
+    ): Promise<{ id: string; browse: CloudBrowseResult }> =>
       ipcRenderer.invoke('webdav:connect', config),
     open: (id: string, folder = 'root'): Promise<CloudBrowseResult> =>
       ipcRenderer.invoke('webdav:open', id, folder),
@@ -93,8 +104,7 @@ const api = {
     cancelScan: (): Promise<void> => ipcRenderer.invoke('libraries:cancelScan'),
     rescan: (id: number, options?: ScanOptions): Promise<ScanResult> =>
       ipcRenderer.invoke('libraries:rescan', id, options),
-    rename: (id: number, name: string) =>
-      ipcRenderer.invoke('libraries:rename', { id, name })
+    rename: (id: number, name: string) => ipcRenderer.invoke('libraries:rename', { id, name })
   },
   series: {
     merge: (source: number, target: number): Promise<{ chapters: number }> =>
@@ -357,8 +367,14 @@ const api = {
     }
   },
   cloud: {
+    check: (kind: SourceKind, id: string): Promise<ConnectionState> =>
+      ipcRenderer.invoke('cloud:check', kind, id),
+    preview: (request: PreviewRequest): Promise<{ chapterId: number; page: number }> =>
+      ipcRenderer.invoke('cloud:preview', request),
+    cacheClearTemporary: (): Promise<{ bytes: number }> =>
+      ipcRenderer.invoke('cloud:cacheClearTemporary'),
     accounts: (): Promise<CloudAccount[]> => ipcRenderer.invoke('cloud:accounts'),
-    removeSource: (kind: 'webdav' | 'cloud189' | '115', id: string): Promise<void> =>
+    removeSource: (kind: SourceKind, id: string): Promise<void> =>
       ipcRenderer.invoke('cloud:removeSource', kind, id),
     status: (id?: string): Promise<CloudStatus> => ipcRenderer.invoke('cloud:status', id),
     login: (username: string, password: string, id?: string): Promise<CloudStatus> =>
@@ -368,14 +384,17 @@ const api = {
       start: (id?: string): Promise<{ dataUrl: string }> =>
         ipcRenderer.invoke('cloud:qrStart', id) as Promise<{ dataUrl: string }>,
       /** 轮询扫码状态：waiting 未扫码 / scanned 已扫码待确认 / done 成功 / expired 过期 */
-      poll: (id?: string): Promise<{ state: 'waiting' | 'scanned' | 'done' | 'expired'; username?: string }> =>
+      poll: (
+        id?: string
+      ): Promise<{ state: 'waiting' | 'scanned' | 'done' | 'expired'; username?: string }> =>
         ipcRenderer.invoke('cloud:qrPoll', id) as Promise<{
           state: 'waiting' | 'scanned' | 'done' | 'expired'
           username?: string
         }>
     },
     logout: (id?: string): Promise<CloudStatus> => ipcRenderer.invoke('cloud:logout', id),
-    capacity: (familyId?: string, id?: string) => ipcRenderer.invoke('cloud:capacity', familyId, id),
+    capacity: (familyId?: string, id?: string) =>
+      ipcRenderer.invoke('cloud:capacity', familyId, id),
     families: (id?: string) => ipcRenderer.invoke('cloud:families', id),
     cacheStats: () => ipcRenderer.invoke('cloud:cacheStats'),
     cacheConfigGet: () => ipcRenderer.invoke('cloud:cacheConfig:get'),
@@ -398,28 +417,41 @@ const api = {
     prefetchRunning: () => ipcRenderer.invoke('cloud:prefetchRunning') as Promise<number[]>,
     browse: (folderId?: string, familyId?: string, id?: string): Promise<CloudBrowseResult> =>
       ipcRenderer.invoke('cloud:browse', { folderId, familyId, id }),
-    addLibrary: (folderId: string, familyId: string | undefined, name: string, layout?: ScanLayout, id?: string): Promise<Library> =>
+    addLibrary: (
+      folderId: string,
+      familyId: string | undefined,
+      name: string,
+      layout?: ScanLayout,
+      id?: string
+    ): Promise<Library> =>
       ipcRenderer.invoke('cloud:addLibrary', { folderId, familyId, name, layout, id })
   },
-  cloud115: {
-    status: () => ipcRenderer.invoke('cloud115:status'),
+  drive: {
+    accounts: (kind: DriveKind): Promise<CloudAccount[]> =>
+      ipcRenderer.invoke('drive:accounts', kind),
+    login123: (id: string, username: string, password: string): Promise<void> =>
+      ipcRenderer.invoke('drive:login123', id, username, password),
     qr: {
-      /** 发起扫码登录：返回官方渲染的二维码图片（dataURL） */
-      start: (): Promise<{ dataUrl: string }> =>
-        ipcRenderer.invoke('cloud115:qrStart') as Promise<{ dataUrl: string }>,
-      /** 轮询扫码状态：waiting 未扫码 / scanned 已扫码待确认 / done 成功 / expired 过期 */
-      poll: (): Promise<{ state: 'waiting' | 'scanned' | 'done' | 'expired'; username?: string }> =>
-        ipcRenderer.invoke('cloud115:qrPoll') as Promise<{
-          state: 'waiting' | 'scanned' | 'done' | 'expired'
-          username?: string
-        }>
+      start: (id: string): Promise<{ dataUrl: string }> =>
+        ipcRenderer.invoke('cloud115:qrStart', id),
+      poll: (
+        id: string
+      ): Promise<{ state: 'waiting' | 'scanned' | 'done' | 'expired'; username?: string }> =>
+        ipcRenderer.invoke('cloud115:qrPoll', id)
     },
-    logout: () => ipcRenderer.invoke('cloud115:logout'),
-    capacity: () => ipcRenderer.invoke('cloud115:capacity'),
-    browse: (folderId?: string) =>
-      ipcRenderer.invoke('cloud115:browse', { folderId }) as Promise<CloudBrowseResult>,
-    addLibrary: (folderId: string, name: string, layout?: ScanLayout) =>
-      ipcRenderer.invoke('cloud115:addLibrary', { folderId, name, layout })
+    logout: (kind: DriveKind, id: string): Promise<void> =>
+      ipcRenderer.invoke('drive:logout', kind, id),
+    capacity: (kind: DriveKind, id: string): Promise<{ total: number; free: number }> =>
+      ipcRenderer.invoke('drive:capacity', kind, id),
+    browse: (kind: DriveKind, id: string, folder?: string): Promise<CloudBrowseResult> =>
+      ipcRenderer.invoke('drive:browse', kind, id, folder),
+    addLibrary: (
+      kind: DriveKind,
+      id: string,
+      folder: string,
+      name: string,
+      layout?: ScanLayout
+    ): Promise<Library> => ipcRenderer.invoke('drive:addLibrary', kind, id, folder, name, layout)
   }
 }
 

@@ -308,7 +308,7 @@ export function saveSnapshot(id: number, scope: string, data: string): void {
 // ---------- libraries ----------
 
 export function listLibraries(): LibraryRow[] {
-  return db.prepare('SELECT * FROM libraries ORDER BY created_at').all() as LibraryRow[]
+  return db.prepare('SELECT * FROM libraries WHERE path NOT LIKE ? ORDER BY created_at').all('preview://%') as LibraryRow[]
 }
 
 export function getLibrary(id: number): LibraryRow | undefined {
@@ -979,7 +979,7 @@ export interface CloudChapterCacheRow {
   cloudFileId: string | null
 }
 
-/** 云盘书库的全部章节（缓存统计/清理用）：天翼云盘与 115 网盘 */
+/** 所有网盘书库的章节（缓存统计和清理用） */
 export function cloudChapterRows(): CloudChapterCacheRow[] {
   return db
     .prepare(
@@ -990,7 +990,7 @@ export function cloudChapterRows(): CloudChapterCacheRow[] {
        JOIN libraries l ON l.id = s.library_id
        LEFT JOIN series_merges m ON m.source_id = c.series_id
        LEFT JOIN series t ON t.id = m.target_id
-       WHERE l.kind IN ('cloud189', '115', 'webdav')`
+       WHERE l.kind IN ('cloud189', '115', '123', 'webdav')`
     )
     .all() as CloudChapterCacheRow[]
 }

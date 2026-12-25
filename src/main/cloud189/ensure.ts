@@ -38,7 +38,7 @@ export async function ensureChapterPage(
 ): Promise<EnsureResult> {
   const src = getChapterSource(chapterId)
   if (src?.libraryKind === 'webdav') return ensureWebDavPage(chapterId, pageIndex, signal)
-  if (src?.libraryKind === '115') return ensure115ChapterPage(chapterId, pageIndex, signal)
+  if (src?.libraryKind === '115' || src?.libraryKind === '123') return ensure115ChapterPage(chapterId, pageIndex, signal)
 
   const ch = getChapter(chapterId)
   if (!ch) throw new Error(`章节不存在：${chapterId}`)
@@ -137,7 +137,7 @@ export async function ensureLocalChapterPath(
 ): Promise<string> {
   const src = getChapterSource(chapterId)
   if (src?.libraryKind === 'webdav') return ensureWebDavLocalPath(chapterId, signal)
-  if (src?.libraryKind === '115') return ensure115LocalPath(chapterId, signal)
+  if (src?.libraryKind === '115' || src?.libraryKind === '123') return ensure115LocalPath(chapterId, signal)
 
   const ch = getChapter(chapterId)
   if (!ch) throw new Error(`章节不存在：${chapterId}`)
@@ -169,7 +169,7 @@ export async function readEnsuredPage(result: EnsureResult, pageIndex: number): 
   if (result.kind === 'file') return readFile(result.path)
   const src = getChapterSource(result.chapterId)
   if (src?.libraryKind === 'webdav') return readWebDavPage(result, pageIndex)
-  if (src?.libraryKind === '115') return read115EnsuredPage(result, pageIndex)
+  if (src?.libraryKind === '115' || src?.libraryKind === '123') return read115EnsuredPage(result, pageIndex)
   if (result.kind === 'remotezip') {
     const ch = getChapter(result.chapterId)
     if (!ch?.cloud_file_id) throw new Error(`章节缺少云端文件 id：${result.chapterId}`)

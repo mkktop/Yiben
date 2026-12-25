@@ -6,7 +6,14 @@ import { useAsync } from '@/hooks/useAsync'
 import { useDataStore } from '@/stores/data'
 import { errorMessage } from '@/lib/utils'
 import { createDirectoryNavigation } from '@/lib/orderedInteraction'
-import { BrowseSection, RemoveSource, MountListSection, type MountRow } from './library/CloudShared'
+import {
+  ConnectionCheck,
+  useReturnFolder,
+  BrowseSection,
+  RemoveSource,
+  MountListSection,
+  type MountRow
+} from './library/CloudShared'
 import type { ScanLayout, CloudBrowseResult, Library } from '@shared/types'
 
 type DirectoryPath = Array<{ id: string; name: string }>
@@ -25,7 +32,8 @@ export function WebDavSection() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [accountId, setAccountId] = useState('')
+  const restored = useReturnFolder()
+  const [accountId, setAccountId] = useState(restored?.kind === 'webdav' ? restored.sourceId : '')
   const [manage, setManage] = useState(false)
   const { data: accounts, error: accountsError } = useAsync(
     () => window.yudu.webdav.accounts(),
@@ -89,6 +97,13 @@ export function WebDavSection() {
     },
     [accountId]
   )
+  useEffect(() => {
+    if (restored?.kind === 'webdav') {
+      browseInto(restored.stack)
+      document.getElementById('webdav-section')?.scrollIntoView()
+    }
+    return () => directoryNavigation.current.invalidate()
+  }, [])
   const reloadCurrent = useCallback((): void => {
     browseInto(stack)
   }, [browseInto, stack])
@@ -214,7 +229,10 @@ export function WebDavSection() {
       {!accountId &&
         accounts?.map((account) => (
           <Card key={account.id}>
-            <CardHeader title={`WebDAV · ${account.username}`} />
+            <CardHeader
+              title={`WebDAV · ${account.username}`}
+              action={<ConnectionCheck kind="webdav" id={account.id} />}
+            />
             <CardBody>
               <p className="truncate text-sm text-muted-foreground">{account.url}</p>
               <div className="flex flex-wrap gap-2">
@@ -231,7 +249,7 @@ export function WebDavSection() {
                   {libraries?.filter((lib) => lib.source_id === account.id).length ?? 0}
                 </Button>
                 <Button size="sm" onClick={() => openAccount(account.id)}>
-                  导入新资源
+                  浏览与导入
                 </Button>
                 <Button
                   size="sm"
@@ -261,7 +279,7 @@ export function WebDavSection() {
           </span>
           {manage ? (
             <Button size="sm" onClick={() => openAccount(accountId)}>
-              导入新资源
+              浏览与导入
             </Button>
           ) : (
             <Button
@@ -281,6 +299,7 @@ export function WebDavSection() {
       {accountId ? (
         !manage && (
           <BrowseSection
+            source={{ kind: 'webdav', sourceId: accountId, folder: current?.id ?? 'root' }}
             stack={stack}
             browse={browse}
             browsing={browsing}

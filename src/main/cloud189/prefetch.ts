@@ -58,7 +58,7 @@ async function ensureChapterWithRetry(
       const msg = err instanceof Error ? err.message : String(err)
       if (
         noteCloudError(err) === 'session' ||
-        /115 网盘未登录|115 网盘登录已失效|990001/.test(msg)
+        /115 网盘未登录|115 网盘登录已失效|123 云盘未登录|123 云盘登录已失效|990001/.test(msg)
       ) {
         throw err
       }

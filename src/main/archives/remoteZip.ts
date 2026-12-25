@@ -239,7 +239,7 @@ function isAuthError(err: unknown): boolean {
 }
 
 /** 单次 Range 读：校验 206、截准字节数；持续无数据 30s 视为直链挂起 */
-export async function rangeFetch(url: string, start: number, end: number): Promise<Buffer> {
+export async function rangeFetch(url: string, start: number, end: number, headers?: Record<string, string>): Promise<Buffer> {
   const ctrl = new AbortController()
   let idleTimer: ReturnType<typeof setTimeout> | null = null
   const armIdle = (): void => {
@@ -251,7 +251,7 @@ export async function rangeFetch(url: string, start: number, end: number): Promi
   try {
     armIdle()
     const resp = await fetch(url, {
-      headers: { Range: `bytes=${start}-${end}` },
+      headers: { ...headers, Range: `bytes=${start}-${end}` },
       signal: ctrl.signal
     })
     if (resp.status === 200 && start > 0) {

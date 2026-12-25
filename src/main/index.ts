@@ -2,6 +2,8 @@ import { app, shell, BrowserWindow, screen, dialog, globalShortcut } from 'elect
 import { join } from 'path'
 import { writeFile } from 'fs/promises'
 import { is } from '@electron-toolkit/utils'
+import { setReading } from './cloud/activity'
+import { discardPreviews } from './cloud/preview'
 import { openDb } from './db'
 import { registerProtocol, attachProtocolHandlers } from './protocol'
 import { registerIpc } from './ipc'
@@ -48,6 +50,7 @@ function bootstrap(): void {
 
       await applyPendingRestore()
       openDb()
+      discardPreviews()
       if (!process.env['YUDU_SELFTEST'])
         void autoBackup().catch((error) => console.warn('[backup]', error))
       attachProtocolHandlers()
@@ -202,7 +205,11 @@ function createWindow(): void {
   })
   if (saved && process.platform === 'win32') {
     // Windows 缩放下 constructor 会额外计入外框；按当前差值恢复，避免每次重开变大。
-    const size = restoredContentSize(saved, mainWindow.getNormalBounds(), mainWindow.getContentBounds())
+    const size = restoredContentSize(
+      saved,
+      mainWindow.getNormalBounds(),
+      mainWindow.getContentBounds()
+    )
     mainWindow.setContentSize(size.width, size.height)
   }
   if (saved?.maximized) mainWindow.maximize()
@@ -211,6 +218,23 @@ function createWindow(): void {
   const pushMaximized = (): void => broadcast('window:maximized', mainWindow.isMaximized())
   mainWindow.on('maximize', pushMaximized)
   mainWindow.on('unmaximize', pushMaximized)
+
+  // 以实际路由管理阅读优先级，跨话切换不恢复后台扫描。
+  const contents = mainWindow.webContents
+  const readerId = contents.id
+  let reading = false
+  const trackReader = (url: string): void => {
+    const active = url.includes('#/reader/')
+    if (reading && !active) discardPreviews()
+    reading = active
+    setReading(readerId, active)
+  }
+  contents.on('did-navigate-in-page', (_event, url, main) => {
+    if (main) trackReader(url)
+  })
+  contents.on('did-finish-load', () => trackReader(contents.getURL()))
+  contents.on('render-process-gone', () => trackReader(''))
+  contents.once('destroyed', () => trackReader(''))
 
   // getNormalBounds 在最大化时返回还原后的尺寸，恢复时不糊
   mainWindow.on('close', () => {
